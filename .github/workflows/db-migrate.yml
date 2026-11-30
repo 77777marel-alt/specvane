@@ -22,6 +22,9 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           test -n "$SUPABASE_DB_URL" || { echo "Secret SUPABASE_DB_URL missing"; exit 1; }
+          # Shape check without the password: user part and host part only.
+          u="${SUPABASE_DB_URL#*://}"; echo "length ${#SUPABASE_DB_URL}; starts '${SUPABASE_DB_URL%%://*}://'; user '${u%%:*}'; host '${SUPABASE_DB_URL##*@}'"
+          case "$SUPABASE_DB_URL" in postgresql://postgres.*@*pooler.supabase.com:5432/postgres) ;; *) echo "SUPABASE_DB_URL must look like postgresql://postgres.<ref>:<password>@aws-...pooler.supabase.com:5432/postgres"; exit 1;; esac
           P=/usr/lib/postgresql/17/bin
           $P/psql "$SUPABASE_DB_URL" -tAc "select version(), pg_size_pretty(pg_database_size(current_database()))"
           $P/psql "$SUPABASE_DB_URL" -tA > counts-supabase.txt <<'SQL'
