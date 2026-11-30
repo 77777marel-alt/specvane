@@ -1,0 +1,46 @@
+name: Database copy from Supabase
+# Copies the public schema from Supabase into the server database (replaces what is there).
+# Secrets (Maksim): FORNEX_SSH_KEY, SUPABASE_DB_URL (Supabase → Connect → Session pooler URI with the password).
+on:
+  workflow_dispatch:
+concurrency: db-specvane
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HOST: 5.187.7.227
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL 17 client
+        run: |
+          sudo apt-get install -y -q postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -q postgresql-client-17 >/dev/null
+      - name: Dump from Supabase
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          test -n "$SUPABASE_DB_URL" || { echo "Secret SUPABASE_DB_URL missing"; exit 1; }
+          P=/usr/lib/postgresql/17/bin
+          $P/psql "$SUPABASE_DB_URL" -tAc "select version(), pg_size_pretty(pg_database_size(current_database()))"
+          $P/psql "$SUPABASE_DB_URL" -tA > counts-supabase.txt <<'SQL'
+          select table_name || ' ' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || quote_ident(table_name), false, true, '')))[1]::text
+          from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1;
+          SQL
+          $P/pg_dump "$SUPABASE_DB_URL" --schema=public --no-owner --no-comments --quote-all-identifiers | gzip -6 > specvane-public.sql.gz
+          ls -lh specvane-public.sql.gz
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.FORNEX_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts
+      - name: Restore on the server
+        run: |
+          scp -o BatchMode=yes specvane-public.sql.gz deploy/db/db-migrate.sh root@"$HOST":/tmp/
+          ssh -o BatchMode=yes root@"$HOST" "bash /tmp/db-migrate.sh /tmp/specvane-public.sql.gz; rm -f /tmp/specvane-public.sql.gz"
+          ssh -o BatchMode=yes root@"$HOST" "cat /tmp/specvane-counts-local.txt" > counts-local.txt
+          echo "== rows: Supabase vs server"; diff <(sort counts-supabase.txt) <(sort counts-local.txt) && echo "ALL TABLES MATCH"

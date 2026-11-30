@@ -1,0 +1,29 @@
+name: Database setup (PostgreSQL + PostgREST on Fornex)
+# Secrets (Maksim): FORNEX_SSH_KEY, PG_AUTH_PASSWORD, PGRST_JWT_SECRET. Repeatable.
+on:
+  workflow_dispatch:
+concurrency: db-specvane
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOST: 5.187.7.227
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.FORNEX_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts
+      - name: Install and configure
+        env:
+          PG_AUTH_PASSWORD: ${{ secrets.PG_AUTH_PASSWORD }}
+          PGRST_JWT_SECRET: ${{ secrets.PGRST_JWT_SECRET }}
+        run: |
+          test -n "$PG_AUTH_PASSWORD" && test ${#PGRST_JWT_SECRET} -ge 32 || { echo "Secrets PG_AUTH_PASSWORD / PGRST_JWT_SECRET missing"; exit 1; }
+          scp -o BatchMode=yes deploy/db/db-setup.sh root@"$HOST":/tmp/specvane-db-setup.sh
+          ssh -o BatchMode=yes root@"$HOST" "PG_AUTH_PASSWORD='$PG_AUTH_PASSWORD' PGRST_JWT_SECRET='$PGRST_JWT_SECRET' bash /tmp/specvane-db-setup.sh; rm -f /tmp/specvane-db-setup.sh"
