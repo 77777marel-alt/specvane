@@ -16,6 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - name: Database keys (our server)
+        env:
+          PGRST_JWT_SECRET: ${{ secrets.PGRST_JWT_SECRET }}
+        run: |
+          key=$(node -e "const c=require('crypto'),b=o=>Buffer.from(JSON.stringify(o)).toString('base64url'),h=b({alg:'HS256',typ:'JWT'})+'.'+b({role:process.argv[1],iss:'specvane',iat:1764460800});process.stdout.write(h+'.'+c.createHmac('sha256',process.env.PGRST_JWT_SECRET).update(h).digest('base64url'))" service_role)
+          echo "::add-mask::$key"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -24,8 +31,7 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts
       - run: node scripts/icecat/discover.mjs
         env:
-          SUPABASE_URL: https://kjjffgjsgizozleflbhw.supabase.co
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_URL: https://db.specvane.com
           ICECAT_API_TOKEN: ${{ secrets.ICECAT_API_TOKEN }}
           TOP: ${{ github.event.inputs.top || '700' }}
           MIN_SKUS: ${{ github.event.inputs.min_skus || '150' }}

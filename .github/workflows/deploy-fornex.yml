@@ -1,6 +1,6 @@
 name: Deploy to Fornex
 
-# Секреты репозитория (вводит Максим): FORNEX_SSH_KEY, SUPABASE_ANON_KEY.
+# Секреты репозитория (вводит Максим): FORNEX_SSH_KEY, PGRST_JWT_SECRET (ключ базы считается из него).
 on:
   workflow_dispatch:
 
@@ -15,10 +15,19 @@ jobs:
     timeout-minutes: 40
     env:
       NEXT_PUBLIC_SITE_URL: https://specvane.com
-      SUPABASE_URL: https://kjjffgjsgizozleflbhw.supabase.co
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      # Database on our server (PostgreSQL + PostgREST). The build reads it over https,
+      # the running site over localhost (SERVER_SUPABASE_URL).
+      SUPABASE_URL: https://db.specvane.com
+      SERVER_SUPABASE_URL: http://127.0.0.1:3011
       NEXT_TELEMETRY_DISABLED: 1
     steps:
+      - name: Database keys (our server)
+        env:
+          PGRST_JWT_SECRET: ${{ secrets.PGRST_JWT_SECRET }}
+        run: |
+          key=$(node -e "const c=require('crypto'),b=o=>Buffer.from(JSON.stringify(o)).toString('base64url'),h=b({alg:'HS256',typ:'JWT'})+'.'+b({role:process.argv[1],iss:'specvane',iat:1764460800});process.stdout.write(h+'.'+c.createHmac('sha256',process.env.PGRST_JWT_SECRET).update(h).digest('base64url'))" anon)
+          echo "::add-mask::$key"
+          echo "SUPABASE_ANON_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -42,7 +51,7 @@ jobs:
           ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts
       - name: Server env file
         run: |
-          printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\nNEXT_PUBLIC_SITE_URL=%s\n' "$SUPABASE_URL" "$SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" \
+          printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\nNEXT_PUBLIC_SITE_URL=%s\n' "$SERVER_SUPABASE_URL" "$SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" \
             | ssh -o BatchMode=yes root@"$HOST" 'mkdir -p /srv/specvane/shared && umask 077 && cat > /srv/specvane/shared/env && chown app:app /srv/specvane/shared/env'
       - name: Upload and switch
         run: |
