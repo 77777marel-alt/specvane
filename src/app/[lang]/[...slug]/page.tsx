@@ -40,6 +40,8 @@ import { widgetsText } from '@/lib/widgets'
 import { productHrefsBySlugs } from '@/lib/catalog'
 import { reportText, REPORT_SLUG, REPORT_CATS, brandSupport } from '@/lib/reports'
 import { ShareEmbed } from '@/components/ShareEmbed'
+import { ShareButtons } from '@/components/ShareButtons'
+import { shareText } from '@/lib/share'
 import { SITE_URL } from '@/lib/site'
 import { overallText } from '@/lib/overall'
 import { legalText } from '@/lib/legal'
@@ -951,6 +953,8 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
           <p className="mx-auto mt-8 max-w-3xl"><a href={`${sectionHref(lang, 'tools', 'phone-size-comparison')}?cat=${c.cat.key}&a=${c.items[0].slug}&b=${c.items[1].slug}`}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 font-medium hover:border-accent hover:text-accent">📏 {toolsText(lang).size.short}: {c.items.map((x) => x.name).join(' vs ')} →</a></p>
         )}
+        {(() => { const sh = shareText(lang); const nm = c.items.map((x) => `${x.brand} ${x.name}`).join(' vs ')
+          return <ShareButtons url={`${SITE_URL}${c.canonical}`} title={sh.compare} message={fill(sh.msgCompare, { name: nm })} t={sh} /> })()}
         {c.items.length === 2 && <ShareEmbed t={widgetsText(lang)} url={`${SITE_URL}${c.canonical}`} embed={`${SITE_URL}/embed/${lang}/compare/${pair}`}
           image={`${SITE_URL}/og/${lang}/compare/${pair}.png`} name={c.items.map((x) => `${x.brand} ${x.name}`).join(' vs ')} />}
       </>
@@ -1072,6 +1076,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
               <p className="mx-auto mt-4 max-w-3xl"><a href={`${sectionHref(lang, 'tools', 'will-it-fit')}?cat=${cat.key}`}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 font-medium hover:border-accent hover:text-accent">📐 {toolsText(lang).fit.short} →</a></p>
             )}
+            <ShareButtons url={`${SITE_URL}${p.href}`} title={shareText(lang).product} message={fill(shareText(lang).msgProduct, { name: `${p.brand} ${p.name}` })} t={shareText(lang)} />
             <ShareEmbed t={{ ...widgetsText(lang), title: widgetsText(lang).titleProduct }} url={`${SITE_URL}${p.href}`} embed={`${SITE_URL}/embed/${lang}/p/${cat.slug}/${p.slug}`}
               image={`${SITE_URL}/og/${lang}/p/${cat.slug}/${p.slug}.png`} name={`${p.brand} ${p.name}`} height={460} />
             {faq.length >= 3 && <ProductFaq title={fill(faqText(lang).title, { model: `${p.brand} ${p.name}` })} note={faqText(lang).note} items={faq} />}
