@@ -4,7 +4,7 @@ name: Import Icecat
 
 on:
   schedule:
-    - cron: '17 */6 * * *'   # каждые 6 часов (репозиторий публичный — минуты Actions без лимита)
+    - cron: '17 1 * * *'   # раз в сутки ночью (03:17 по Афинам): база на том же сервере, что и сайт — днём не нагружаем
   workflow_dispatch:
     inputs:
       categories:
@@ -63,13 +63,13 @@ jobs:
           SUPABASE_URL: https://db.specvane.com
       - name: Import
         run: |
-          # по кругу: каждая категория получает порцию, пока не кончится время (~4 ч 50 мин), потом сравнения и IndexNow
+          # по кругу: каждая категория получает порцию, пока не кончится время (~3 ч), потом сравнения и IndexNow
           if [ "$CATS_IN" = all ]; then CATS=$(node scripts/icecat/list-cats.mjs); else CATS="$CATS_IN"; fi
           echo "Категории: $CATS"
           start=$(date +%s); first=1
           for pass in 1 2 3 4 5 6 7 8 9 10; do
             for c in $CATS; do
-              if [ $(( $(date +%s) - start )) -gt 17400 ]; then echo "Время вышло"; break 2; fi
+              if [ $(( $(date +%s) - start )) -gt 10800 ]; then echo "Время вышло"; break 2; fi
               if [ "$first" = 1 ]; then SI="$SKIP_INDEX"; else SI=1; fi
               echo "::group::$c (круг $pass)"
               CATEGORY=$c SKIP_INDEX=$SI REBUILD=0 node scripts/icecat/import.mjs || echo "::warning::Импорт $c завершился с ошибкой"
@@ -99,8 +99,4 @@ jobs:
         run: node scripts/indexnow.mjs
         env:
           SUPABASE_URL: https://db.specvane.com
-      - name: Warm sitemaps
-        if: ${{ always() && github.event.inputs.dry_run != '1' }}
-        timeout-minutes: 30
-        continue-on-error: true
-        run: node scripts/warm-sitemaps.mjs
+      # карты сайта теперь собирает сам сервер (deploy/build-sitemaps.sh, таймер 08:40)

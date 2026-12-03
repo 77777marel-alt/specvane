@@ -8,7 +8,28 @@ tar -xzf "/tmp/specvane-$REL.tgz" -C "$BASE/releases/$REL"
 rm -f "/tmp/specvane-$REL.tgz"
 chown -R app:app "$BASE/releases/$REL"
 
+# Отчёт о здоровье сервера ДО перезапуска (смотреть в журнале выкладки на GitHub)
+echo "===== Здоровье сервера ====="
+uptime; free -m; df -h / | tail -1
+systemctl show specvane -p NRestarts -p ActiveEnterTimestamp -p MemoryCurrent -p MemoryPeak 2>/dev/null || true
+echo "--- перезапуски/падения specvane за 3 дня:"
+journalctl -u specvane --since "-3 days" --no-pager 2>/dev/null | grep -ciE "Main process exited|oom|out of memory|heap|Killed|Failed with result" || true
+journalctl -u specvane --since "-3 days" --no-pager 2>/dev/null | grep -iE "Main process exited|oom|out of memory|heap|Killed|Failed with result|Error" | tail -25 || true
+echo "--- ядро (OOM):"; dmesg -T 2>/dev/null | grep -iE "oom|killed process" | tail -10 || true
+echo "--- Caddy 5xx/403 за сутки:"; journalctl -u caddy --since "-1 day" --no-pager 2>/dev/null | grep -oE '"status":(403|5[0-9][0-9])' | sort | uniq -c || true
+echo "--- postgrest/postgresql:"; systemctl is-active postgresql postgrest-specvane || true
+journalctl -u postgrest-specvane --since "-1 day" --no-pager 2>/dev/null | tail -5 || true
+echo "--- самые тяжёлые процессы:"; ps -eo pid,user,%cpu,%mem,rss,etime,comm --sort=-%mem | head -8
+echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/sitemaps 2>/dev/null | wc -l) || true; journalctl -u specvane-sitemaps --since "-2 days" --no-pager 2>/dev/null | grep -E "файлов:|обновлены|не заменены|не получен" | tail -3 || true
+echo "============================"
+
 install -m 644 /tmp/specvane.service /etc/systemd/system/specvane.service
+# Готовые карты сайта файлами (раз в сутки + после выкладки)
+install -m 755 /tmp/build-sitemaps.sh "$BASE/shared/build-sitemaps.sh"
+install -m 644 /tmp/specvane-sitemaps.service /etc/systemd/system/specvane-sitemaps.service
+install -m 644 /tmp/specvane-sitemaps.timer /etc/systemd/system/specvane-sitemaps.timer
+mkdir -p "$BASE/shared/sm/sitemaps" && chown -R app:app "$BASE/shared/sm"
+chown app:app "$BASE/shared"
 mkdir -p /etc/caddy/sites
 install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile
 install -m 644 /tmp/specvane.caddy /etc/caddy/sites/specvane.caddy
@@ -30,6 +51,10 @@ for i in $(seq 1 40); do
   sleep 2
 done
 echo "health /en: $code"
+
+# карты сайта: пересобрать сразу после выкладки (в фоне), дальше — таймер раз в сутки
+systemctl enable --now specvane-sitemaps.timer >/dev/null || true
+[ "$code" = 200 ] && systemctl start --no-block specvane-sitemaps.service || true
 
 # оставляем 3 последние версии
 ls -1dt "$BASE"/releases/* | tail -n +4 | xargs -r rm -rf

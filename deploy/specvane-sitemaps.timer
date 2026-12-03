@@ -1,0 +1,9 @@
+[Unit]
+Description=Specvane: карты сайта раз в сутки (после ночного импорта)
+
+[Timer]
+OnCalendar=*-*-* 08:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

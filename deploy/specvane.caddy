@@ -3,7 +3,24 @@ specvane.com, www.specvane.com {
 	encode zstd gzip
 	@www host www.specvane.com
 	redir @www https://specvane.com{uri} 308
-	reverse_proxy 127.0.0.1:3000
+
+	# Готовые карты сайта (build-sitemaps.sh). Нет файла — считает приложение, как раньше.
+	@sitemap {
+		path /sitemap.xml /sitemaps/*
+		file {
+			root /srv/specvane/shared/sm
+		}
+	}
+	handle @sitemap {
+		root * /srv/specvane/shared/sm
+		header Content-Type "application/xml; charset=utf-8"
+		header Cache-Control "public, max-age=3600, s-maxage=21600"
+		file_server
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
 }
 
 # Проверка по IP. Не для поисковиков.
