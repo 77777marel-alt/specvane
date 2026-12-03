@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import Link from '@/components/SmartLink'
 
 // Тексты на английском: not-found не получает параметры языка.
 export default function NotFound() {

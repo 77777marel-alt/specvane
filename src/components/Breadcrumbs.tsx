@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import Link from '@/components/SmartLink'
 import { SITE_URL } from '@/lib/site'
 import { IconChevron } from './icons'
 

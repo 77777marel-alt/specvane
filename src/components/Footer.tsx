@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import Link from '@/components/SmartLink'
 import { LOCALES, MARKETS, type Locale } from '@/lib/i18n/config'
 import type { Dict } from '@/lib/i18n'
 import { INFO_PAGES, sectionHref } from '@/lib/routes'
