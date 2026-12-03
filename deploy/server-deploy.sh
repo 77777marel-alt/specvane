@@ -37,6 +37,7 @@ install -m 644 /tmp/specvane.caddy /etc/caddy/sites/specvane.caddy
 # старый кеш страниц (> 3 дней) чистим каждую ночь, чтобы не забить диск
 echo '17 4 * * * root find /srv/specvane/releases -path "*/.next/cache/*" -type f -mmin +4320 -delete' > /etc/cron.d/specvane-cache
 
+systemctl stop specvane-sitemaps.service 2>/dev/null || true
 ln -sfn "$BASE/releases/$REL" "$BASE/current"
 systemctl daemon-reload
 systemctl enable specvane >/dev/null
@@ -54,7 +55,8 @@ echo "health /en: $code"
 
 # карты сайта: пересобрать сразу после выкладки (в фоне), дальше — таймер раз в сутки
 systemctl enable --now specvane-sitemaps.timer >/dev/null || true
-[ "$code" = 200 ] && systemctl start --no-block specvane-sitemaps.service || true
+# через 15 мин после выкладки (кеш успеет прогреться обычными заходами), не сразу
+[ "$code" = 200 ] && systemd-run --quiet --collect --unit="specvane-sm-$REL" --on-active=15min /bin/systemctl start specvane-sitemaps.service || true
 
 # оставляем 3 последние версии
 ls -1dt "$BASE"/releases/* | tail -n +4 | xargs -r rm -rf
