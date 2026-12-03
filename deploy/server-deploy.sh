@@ -24,6 +24,17 @@ echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/si
 echo "============================"
 
 install -m 644 /tmp/specvane.service /etc/systemd/system/specvane.service
+# Память для приложения — по тому, сколько её у сервера (4 ГБ → как в specvane.service; 8 ГБ → 4 ГБ сайту)
+mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+mkdir -p /etc/systemd/system/specvane.service.d
+if [ "$mem_mb" -ge 7000 ]; then
+  printf '[Service]\nEnvironment=NODE_OPTIONS=--max-old-space-size=4096\nMemoryHigh=4600M\nMemoryMax=5200M\n' > /etc/systemd/system/specvane.service.d/memory.conf
+elif [ "$mem_mb" -ge 5500 ]; then
+  printf '[Service]\nEnvironment=NODE_OPTIONS=--max-old-space-size=3000\nMemoryHigh=3400M\nMemoryMax=3800M\n' > /etc/systemd/system/specvane.service.d/memory.conf
+else
+  rm -f /etc/systemd/system/specvane.service.d/memory.conf
+fi
+echo "память сервера: ${mem_mb} МБ; настройка сайта: $(cat /etc/systemd/system/specvane.service.d/memory.conf 2>/dev/null | tr '\n' ' ' || echo 'по умолчанию 1800 МБ')"
 # Готовые карты сайта файлами (раз в сутки + после выкладки)
 install -m 755 /tmp/build-sitemaps.sh "$BASE/shared/build-sitemaps.sh"
 install -m 644 /tmp/specvane-sitemaps.service /etc/systemd/system/specvane-sitemaps.service
