@@ -1,0 +1,48 @@
+name: Server status
+
+# Только чтение: память, процессор, падения, ошибки — без выкладки и без перезапуска сайта.
+# Запускать вручную (Run workflow) в любой момент. Секрет: FORNEX_SSH_KEY.
+on:
+  workflow_dispatch:
+
+env:
+  HOST: 5.187.7.227
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.FORNEX_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts
+      - name: Health
+        run: |
+          ssh -o BatchMode=yes root@"$HOST" 'bash -s' <<'SH'
+          echo "===== Сервер ====="
+          uptime; nproc; free -m; df -h / | tail -1
+          echo "--- нагрузка CPU (5 замеров по 2 с):"; vmstat 2 5 | tail -5
+          for s in specvane psaxe rowcert lukingo postgresql postgrest-specvane caddy; do
+            systemctl list-unit-files "$s.service" >/dev/null 2>&1 || continue
+            st=$(systemctl is-active "$s" 2>/dev/null)
+            echo "== $s: $st  $(systemctl show "$s" -p NRestarts -p MemoryCurrent -p MemoryPeak -p MemoryMax -p ActiveEnterTimestamp 2>/dev/null | tr '\n' ' ')"
+          done
+          echo "--- лимит памяти Specvane:"; cat /etc/systemd/system/specvane.service.d/memory.conf 2>/dev/null || echo "по умолчанию (specvane.service)"
+          echo "--- падения/OOM за 3 дня (по службам):"
+          for s in specvane psaxe rowcert lukingo; do
+            n=$(journalctl -u "$s" --since "-3 days" --no-pager 2>/dev/null | grep -ciE "out of memory|Main process exited|Killed" || true)
+            echo "$s: $n"
+          done
+          journalctl -u specvane --since "-1 day" --no-pager 2>/dev/null | grep -iE "out of memory|Main process exited|Killed|took too long" | tail -10 || true
+          echo "--- ядро OOM:"; dmesg -T 2>/dev/null | grep -iE "oom|killed process" | tail -5 || true
+          echo "--- Caddy 403/5xx за сутки:"; journalctl -u caddy --since "-1 day" --no-pager 2>/dev/null | grep -oE '"status":(403|5[0-9][0-9])' | sort | uniq -c || true
+          echo "--- процессы:"; ps -eo pid,user,%cpu,%mem,rss,etime,comm --sort=-%mem | head -10
+          echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/sitemaps 2>/dev/null | wc -l) || true
+          systemctl status specvane-sitemaps --no-pager 2>/dev/null | head -4 || true
+          journalctl -u specvane-sitemaps --since "-2 days" --no-pager 2>/dev/null | grep -E "файлов:|обновлены|не заменены|не получен|не отвечает" | tail -3 || true
+          SH
