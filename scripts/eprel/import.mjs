@@ -74,6 +74,7 @@ for (const g of GROUPS) {
   console.log(`\n===== ${g}: наших категорий ${cats.length}, кодов моделей ${map.size}`)
   let page = 1, total = null, done = 0, matched = 0, batch = []
   const used = new Set() // один наш товар — одна запись EPREL (последняя версия)
+  const seen = new Set() // EPREL при постраничной выдаче может повторять модель — берём один раз
   const flush = async () => {
     if (!batch.length || DRY) { batch = []; return }
     await db('eprel_models?on_conflict=reg_no', { method: 'POST', headers: { prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(batch) })
@@ -87,6 +88,8 @@ for (const g of GROUPS) {
     if (!hits.length) break
     for (const h of hits) {
       if (!h.eprelRegistrationNumber || !h.modelIdentifier || h.blocked) continue
+      if (seen.has(String(h.eprelRegistrationNumber))) continue
+      seen.add(String(h.eprelRegistrationNumber))
       const brand = String(h.supplierOrTrademark || '').trim()
       let pid = null
       for (const code of codesOf(h.modelIdentifier)) {
