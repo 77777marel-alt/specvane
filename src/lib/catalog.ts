@@ -1,4 +1,5 @@
 import 'server-only'
+import type { Energy } from '@/components/product/EnergyLabel'
 import { cacheLife, cacheTag } from 'next/cache'
 import { db } from './supabase'
 import { LOCALES, MARKETS, type Locale } from './i18n/config'
@@ -261,18 +262,21 @@ export async function getPositions(lang: Locale, cat: Category, specs: SpecValue
     .map(({ isKey: _k, sort: _s, ...p }) => p)
 }
 
-export async function getProduct(lang: Locale, cat: Category, slug: string): Promise<(ProductView & { images: string[]; docs: { kind: string; url: string }[]; credits: { author: string; license: string; file: string }[]; source: string; variants: { ram: number | null; storage: number | null; colour: string | null }[] }) | null> {
+export async function getProduct(lang: Locale, cat: Category, slug: string): Promise<(ProductView & { images: string[]; docs: { kind: string; url: string }[]; credits: { author: string; license: string; file: string }[]; source: string; variants: { ram: number | null; storage: number | null; colour: string | null }[]; energy: Energy | null }) | null> {
   'use cache'
   cacheLife('days'); cacheTag('products')
   const s = db()
   if (!s) return null
   const { data } = await s.from('products')
-    .select('id, slug, name, release_date, updated_at, data_source, variants, brands!inner(name), product_images(url, sort, source, source_ref), product_documents(kind, url, lang, title), product_specs(spec_id, value_num, value_bool, value_text)')
+    .select('id, slug, name, release_date, updated_at, data_source, variants, brands!inner(name), product_images(url, sort, source, source_ref), product_documents(kind, url, lang, title), product_specs(spec_id, value_num, value_bool, value_text), eprel_models(reg_no, product_group, energy_class, energy_class_range, on_market_start, width_cm, height_cm, depth_cm, data)')
     .eq('category_id', cat.id).eq('slug', slug).eq('status', 'active').maybeSingle()
   if (!data) return null
   type Row = { slug: string; name: string; release_date: string | null; updated_at: string; data_source: string; variants: { ram: number | null; storage: number | null; colour: string | null }[]
-    brands: { name: string }; product_images: { url: string; sort: number; source?: string; source_ref?: string | null }[]; product_documents?: { kind: string; url: string; lang: string | null; title: string | null }[] | null; product_specs: SpecRow[] }
+    brands: { name: string }; product_images: { url: string; sort: number; source?: string; source_ref?: string | null }[]; product_documents?: { kind: string; url: string; lang: string | null; title: string | null }[] | null; product_specs: SpecRow[]
+    eprel_models?: { reg_no: string; product_group: string; energy_class: string | null; energy_class_range: string | null; on_market_start: string | null; width_cm: number | null; height_cm: number | null; depth_cm: number | null; data: Record<string, unknown> }[] | null }
   const p = data as unknown as Row
+  const em = (p.eprel_models ?? [])[0]
+  const energy: Energy | null = em ? { regNo: em.reg_no, group: em.product_group, cls: em.energy_class, range: em.energy_class_range, since: em.on_market_start, w: em.width_cm, h: em.height_cm, d: em.depth_cm, data: em.data ?? {} } : null
   const { defs, groups } = await getDefs(cat.id, lang)
   const specs = specValues(lang, defs, p.product_specs)
   const specGroups: SpecGroup[] = []
@@ -312,7 +316,7 @@ export async function getProduct(lang: Locale, cat: Category, slug: string): Pro
     category: { name: cat.name, href: `/${lang}/${cat.slug}` },
     releaseDate: p.release_date, whoFor: '', verdict: undefined, pros: [], cons: [],
     specGroups, offers: [], priceHistory: [], updatedAt: p.updated_at, alternatives,
-    source: p.data_source, variants: p.variants ?? [],
+    source: p.data_source, variants: p.variants ?? [], energy,
   }
 }
 

@@ -14,6 +14,7 @@ import type { SpecPosition } from '@/lib/catalog'
 import { CompareToggle } from '../compare/CompareToggle'
 import { CompareTray } from '../compare/CompareTray'
 import { DocsList } from '../product/DocsList'
+import { EnergyLabel } from '../product/EnergyLabel'
 import { UpdatesBox } from '../product/UpdatesBox'
 import type { Support } from '@/lib/updates'
 import { KeySpecs } from '../product/KeySpecs'
@@ -97,6 +98,7 @@ export function ProductView({ lang, t, p, crumbs, compareLinks, variants, galler
             </section>
           )}
           {support && <UpdatesBox lang={lang} t={t} brand={p.brand} s={support} />}
+          {p.energy && <EnergyLabel lang={lang} e={p.energy} />}
           {docs && docs.length > 0 && (
             <section className="rounded-2xl border border-border p-4">
               <h2 className="mb-2 font-semibold">{docsHref ? <a href={docsHref} className="hover:text-accent">{t.ui.docsTitle}</a> : t.ui.docsTitle}</h2>

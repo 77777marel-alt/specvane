@@ -20,6 +20,8 @@ export type ProductCardData = {
 }
 export type ProductView = ProductCardData & {
   category: { name: string; href: string }
+  /** официальная энергоэтикетка ЕС (EPREL), если модель там найдена */
+  energy?: import('@/components/product/EnergyLabel').Energy | null
   releaseDate?: string | null
   whoFor: string
   pros: string[]
