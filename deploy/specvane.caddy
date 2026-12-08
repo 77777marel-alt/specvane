@@ -1,6 +1,13 @@
 # Specvane: Next.js на 127.0.0.1:3000
 specvane.com, www.specvane.com {
 	encode zstd gzip
+	log {
+		output file /var/log/caddy/specvane-access.log {
+			roll_size 50MiB
+			roll_keep 3
+		}
+		format json
+	}
 	@www host www.specvane.com
 	redir @www https://specvane.com{uri} 308
 
@@ -18,12 +25,12 @@ specvane.com, www.specvane.com {
 		file_server
 	}
 
-	# Не больше 8 одновременных запросов к приложению: остальные ждут в очереди.
+	# Не больше 4 одновременных запросов к приложению (2 ядра): остальные ждут в очереди.
 	# Иначе роботы одновременно открывают десятки «холодных» страниц и приложению не хватает памяти.
 	handle {
 		reverse_proxy 127.0.0.1:3000 {
 			transport http {
-				max_conns_per_host 8
+				max_conns_per_host 4
 			}
 		}
 	}

@@ -42,6 +42,8 @@ install -m 644 /tmp/specvane-sitemaps.timer /etc/systemd/system/specvane-sitemap
 mkdir -p "$BASE/shared/sm/sitemaps" && chown -R app:app "$BASE/shared/sm"
 chown app:app "$BASE/shared"
 mkdir -p /etc/caddy/sites
+# журнал запросов Specvane (кто ходит: роботы по User-Agent), с ротацией
+mkdir -p /var/log/caddy && chown caddy:caddy /var/log/caddy
 install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile
 install -m 644 /tmp/specvane.caddy /etc/caddy/sites/specvane.caddy
 
@@ -64,10 +66,10 @@ for i in $(seq 1 40); do
 done
 echo "health /en: $code"
 
-# карты сайта: пересобрать сразу после выкладки (в фоне), дальше — таймер раз в сутки
-systemctl enable --now specvane-sitemaps.timer >/dev/null || true
-# через 15 мин после выкладки (кеш успеет прогреться обычными заходами), не сразу
-[ "$code" = 200 ] && systemd-run --quiet --collect --unit="specvane-sm-$REL" --on-active=15min /bin/systemctl start specvane-sitemaps.service || true
+# карты сайта: сборка ВРЕМЕННО ВЫКЛЮЧЕНА (08.12) — подозрение, что она съедает память приложения.
+# Готовые файлы от 07.12 остаются и отдаются Caddy. Включить обратно: systemctl enable --now specvane-sitemaps.timer
+systemctl disable --now specvane-sitemaps.timer >/dev/null 2>&1 || true
+systemctl stop specvane-sitemaps.service >/dev/null 2>&1 || true
 
 # оставляем 3 последние версии
 ls -1dt "$BASE"/releases/* | tail -n +4 | xargs -r rm -rf

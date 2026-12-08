@@ -41,6 +41,9 @@ jobs:
           journalctl -u specvane --since "-1 day" --no-pager 2>/dev/null | grep -iE "out of memory|Main process exited|Killed|took too long" | tail -10 || true
           echo "--- ядро OOM:"; dmesg -T 2>/dev/null | grep -iE "oom|killed process" | tail -5 || true
           echo "--- Caddy 403/5xx за сутки:"; journalctl -u caddy --since "-1 day" --no-pager 2>/dev/null | grep -oE '"status":(403|5[0-9][0-9])' | sort | uniq -c || true
+          echo "--- кто ходит (последние 20 000 запросов, по User-Agent):"
+          tail -n 20000 /var/log/caddy/specvane-access.log 2>/dev/null | grep -oE '"User-Agent":\["[^"]{0,60}' | sed -E 's/.*\["//' | sed -E 's/.*(Googlebot|bingbot|YandexBot|OAI-SearchBot|ChatGPT-User|PerplexityBot|Applebot|DuckDuckBot|AhrefsBot|SemrushBot|MJ12bot|DotBot|PetalBot|facebookexternalhit|meta-externalagent|Amazonbot|curl).*/\1/' | sort | uniq -c | sort -rn | head -15 || true
+          echo "--- запросов к приложению за последние 10 минут:"; awk -v t=$(( $(date +%s) - 600 )) -F'"ts":' '{split($2,a,","); if (a[1]+0>t) n++} END{print n+0}' /var/log/caddy/specvane-access.log 2>/dev/null || true
           echo "--- процессы:"; ps -eo pid,user,%cpu,%mem,rss,etime,comm --sort=-%mem | head -10
           echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/sitemaps 2>/dev/null | wc -l) || true
           systemctl status specvane-sitemaps --no-pager 2>/dev/null | head -4 || true

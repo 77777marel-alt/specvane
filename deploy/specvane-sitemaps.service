@@ -1,7 +1,7 @@
 [Unit]
 Description=Specvane: готовые карты сайта файлами
+# Без Requires: иначе каждый перезапуск/падение сайта перезапускал и сборку карт (петля падений 08.12)
 After=specvane.service
-Requires=specvane.service
 
 [Service]
 Type=oneshot
