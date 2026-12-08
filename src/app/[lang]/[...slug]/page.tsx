@@ -1025,6 +1025,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
               compareLinks={compareLinks} variants={variants} gallery={p.images} credits={p.credits}
               support={support}
               docs={p.docs} docsHref={p.docs.length ? `${p.href}/${MANUAL_SLUG[lang]}` : undefined}
+              share={<ShareButtons compact url={`${SITE_URL}${p.href}`} title={shareText(lang).product} message={fill(shareText(lang).msgProduct, { name: `${p.brand} ${p.name}` })} t={shareText(lang)} />}
               compare={{ cat: cat.key, base: sectionHref(lang, 'compare') }}
               positions={await getPositions(lang, cat, p.specGroups.flatMap((g) => g.specs))}
               cost={costInput(lang, cat.key, p.specGroups.flatMap((g) => g.specs))}
@@ -1076,7 +1077,6 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
               <p className="mx-auto mt-4 max-w-3xl"><a href={`${sectionHref(lang, 'tools', 'will-it-fit')}?cat=${cat.key}`}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 font-medium hover:border-accent hover:text-accent">📐 {toolsText(lang).fit.short} →</a></p>
             )}
-            <ShareButtons url={`${SITE_URL}${p.href}`} title={shareText(lang).product} message={fill(shareText(lang).msgProduct, { name: `${p.brand} ${p.name}` })} t={shareText(lang)} />
             <ShareEmbed t={{ ...widgetsText(lang), title: widgetsText(lang).titleProduct }} url={`${SITE_URL}${p.href}`} embed={`${SITE_URL}/embed/${lang}/p/${cat.slug}/${p.slug}`}
               image={`${SITE_URL}/og/${lang}/p/${cat.slug}/${p.slug}.png`} name={`${p.brand} ${p.name}`} height={460} />
             {faq.length >= 3 && <ProductFaq title={fill(faqText(lang).title, { model: `${p.brand} ${p.name}` })} note={faqText(lang).note} items={faq} />}

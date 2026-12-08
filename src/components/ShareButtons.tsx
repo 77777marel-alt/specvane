@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react'
 // Прямые кнопки «Поделиться»: WhatsApp, Viber, Telegram, Facebook, почта, копировать ссылку.
 // Простые ссылки без сторонних скриптов (не тормозят, без трекеров). «Ещё…» — системное меню телефона, если есть.
 // В ссылку для отправки добавляется utm_source — в аналитике видно, откуда пришли; canonical страницы остаётся чистым.
-export function ShareButtons({ url, title, message, t }: {
-  url: string; title: string; message: string
+export function ShareButtons({ url, title, message, t, compact }: {
+  url: string; title: string; message: string; compact?: boolean
   t: { email: string; copy: string; copied: string; more: string }
 }) {
   const [copied, setCopied] = useState(false)
@@ -23,10 +23,10 @@ export function ShareButtons({ url, title, message, t }: {
     try { await navigator.clipboard.writeText(tag('copy')); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* без буфера обмена */ }
   }
   const more = async () => { try { await navigator.share({ title: message, text: message, url: tag('native') }) } catch { /* отменено */ } }
-  const btn = 'inline-flex min-h-11 items-center justify-center rounded-xl px-4 font-medium'
+  const btn = `inline-flex min-h-11 items-center justify-center rounded-xl font-medium ${compact ? 'px-3 text-sm' : 'px-4'}`
   return (
-    <section className="mx-auto mt-10 max-w-3xl" aria-label={title}>
-      <h2 className="mb-3 text-lg font-semibold">{title}</h2>
+    <section className={compact ? 'mt-4' : 'mx-auto mt-10 max-w-3xl'} aria-label={title}>
+      {compact ? <p className="mb-2 text-sm text-muted">{title}</p> : <h2 className="mb-3 text-lg font-semibold">{title}</h2>}
       <div className="flex flex-wrap gap-2">
         {links.map((l) => (
           <a key={l.k} href={l.href} target="_blank" rel="noopener noreferrer nofollow"
