@@ -1,13 +1,6 @@
 # Specvane: Next.js на 127.0.0.1:3000
 specvane.com, www.specvane.com {
 	encode zstd gzip
-	log {
-		output file /var/log/caddy/specvane-access.log {
-			roll_size 50MiB
-			roll_keep 3
-		}
-		format json
-	}
 	@www host www.specvane.com
 	redir @www https://specvane.com{uri} 308
 
