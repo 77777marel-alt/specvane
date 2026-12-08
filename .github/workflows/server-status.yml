@@ -48,4 +48,5 @@ jobs:
           echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/sitemaps 2>/dev/null | wc -l) || true
           systemctl status specvane-sitemaps --no-pager 2>/dev/null | head -4 || true
           journalctl -u specvane-sitemaps --since "-2 days" --no-pager 2>/dev/null | grep -E "файлов:|обновлены|не заменены|не получен|не отвечает" | tail -3 || true
+          echo "--- страховка памяти (перезапуски заранее за 2 дня):"; journalctl -u specvane-memguard --since "-2 days" --no-pager 2>/dev/null | grep -E "перезапуск|ждём" | tail -5 || true
           SH

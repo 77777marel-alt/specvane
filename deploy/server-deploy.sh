@@ -39,6 +39,9 @@ echo "память сервера: ${mem_mb} МБ; настройка сайта
 install -m 755 /tmp/build-sitemaps.sh "$BASE/shared/build-sitemaps.sh"
 install -m 644 /tmp/specvane-sitemaps.service /etc/systemd/system/specvane-sitemaps.service
 install -m 644 /tmp/specvane-sitemaps.timer /etc/systemd/system/specvane-sitemaps.timer
+install -m 755 /tmp/specvane-memguard.sh "$BASE/shared/specvane-memguard.sh"
+install -m 644 /tmp/specvane-memguard.service /etc/systemd/system/specvane-memguard.service
+install -m 644 /tmp/specvane-memguard.timer /etc/systemd/system/specvane-memguard.timer
 mkdir -p "$BASE/shared/sm/sitemaps" && chown -R app:app "$BASE/shared/sm"
 chown app:app "$BASE/shared"
 mkdir -p /etc/caddy/sites
@@ -69,6 +72,8 @@ echo "health /en: $code"
 # карты сайта: сборка ВРЕМЕННО ВЫКЛЮЧЕНА (08.12) — подозрение, что она съедает память приложения.
 # Готовые файлы от 07.12 остаются и отдаются Caddy. Включить обратно: systemctl enable --now specvane-sitemaps.timer
 systemctl disable --now specvane-sitemaps.timer >/dev/null 2>&1 || true
+# страховка от утечки памяти: перезапуск заранее, если > 3,6 ГБ (журнал: journalctl -u specvane-memguard)
+systemctl daemon-reload; systemctl enable --now specvane-memguard.timer >/dev/null 2>&1 || true
 systemctl stop specvane-sitemaps.service >/dev/null 2>&1 || true
 
 # оставляем 3 последние версии

@@ -1,0 +1,6 @@
+[Unit]
+Description=Specvane: перезапуск до падения по памяти (страховка от утечки)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/specvane/shared/specvane-memguard.sh
