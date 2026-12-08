@@ -72,7 +72,7 @@ echo "health /en: $code"
 # карты сайта: сборка ВРЕМЕННО ВЫКЛЮЧЕНА (08.12) — подозрение, что она съедает память приложения.
 # Готовые файлы от 07.12 остаются и отдаются Caddy. Включить обратно: systemctl enable --now specvane-sitemaps.timer
 systemctl disable --now specvane-sitemaps.timer >/dev/null 2>&1 || true
-# страховка от утечки памяти: перезапуск заранее, если > 3,6 ГБ (журнал: journalctl -u specvane-memguard)
+# страховка от утечки памяти: перезапуск заранее, если живая память > 3,9 ГБ (журнал: journalctl -u specvane-memguard)
 systemctl daemon-reload; systemctl enable --now specvane-memguard.timer >/dev/null 2>&1 || true
 systemctl stop specvane-sitemaps.service >/dev/null 2>&1 || true
 

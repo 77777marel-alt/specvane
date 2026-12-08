@@ -32,6 +32,7 @@ jobs:
             st=$(systemctl is-active "$s" 2>/dev/null)
             echo "== $s: $st  $(systemctl show "$s" -p NRestarts -p MemoryCurrent -p MemoryPeak -p MemoryMax -p ActiveEnterTimestamp 2>/dev/null | tr '\n' ' ')"
           done
+          cg=$(systemctl show specvane -p ControlGroup --value); echo "--- Specvane: живая память (anon) $(awk '$1=="anon"{printf "%d МБ", $2/1048576}' /sys/fs/cgroup$cg/memory.stat), файловый кеш $(awk '$1=="file"{printf "%d МБ", $2/1048576}' /sys/fs/cgroup$cg/memory.stat)"
           echo "--- лимит памяти Specvane:"; cat /etc/systemd/system/specvane.service.d/memory.conf 2>/dev/null || echo "по умолчанию (specvane.service)"
           echo "--- падения/OOM за 3 дня (по службам):"
           for s in specvane psaxe rowcert lukingo; do
