@@ -1,0 +1,34 @@
+name: DB apply migration
+
+# Применить один SQL-файл из supabase/migrations к базе на сервере (PostgreSQL на Fornex) и обновить схему PostgREST.
+# Секрет: FORNEX_SSH_KEY. Файлы миграций пишутся так, чтобы повторный запуск был безопасным (if not exists).
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Файл миграции, например 0014_eprel.sql'
+        required: true
+concurrency: db-specvane
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HOST: 5.187.7.227
+      FILE: ${{ github.event.inputs.file }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.FORNEX_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts
+      - name: Apply
+        run: |
+          case "$FILE" in *[!A-Za-z0-9_.-]*|'') echo "bad file name"; exit 1;; esac
+          test -f "supabase/migrations/$FILE"
+          scp -o BatchMode=yes "supabase/migrations/$FILE" root@"$HOST":/tmp/specvane-migration.sql
+          ssh -o BatchMode=yes root@"$HOST" 'chmod 644 /tmp/specvane-migration.sql && su postgres -c "psql -v ON_ERROR_STOP=1 -q -d specvane -f /tmp/specvane-migration.sql" && rm -f /tmp/specvane-migration.sql && systemctl kill -s SIGUSR1 postgrest-specvane && echo applied'
