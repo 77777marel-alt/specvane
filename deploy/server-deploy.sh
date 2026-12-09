@@ -82,6 +82,10 @@ systemctl stop specvane-sitemaps.service >/dev/null 2>&1 || true
 
 # оставляем 3 последние версии
 ls -1dt "$BASE"/releases/* | tail -n +4 | xargs -r rm -rf
+# кеш страниц в старых выпусках не нужен (приложение работает из current) — освобождаем диск сразу
+for d in "$BASE"/releases/*; do
+  [ "$(readlink -f "$d")" = "$(readlink -f "$BASE/current")" ] || rm -rf "$d/.next/server/route-cache" "$d/.next/cache"
+done
 
 systemctl --no-pager --lines=15 status specvane || true
 free -h; df -h /
