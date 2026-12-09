@@ -45,6 +45,8 @@ jobs:
           echo "--- кто ходит (последние 20 000 запросов, по User-Agent):"
           tail -n 20000 /var/log/caddy/specvane-access.log 2>/dev/null | grep -oE '"User-Agent":\["[^"]{0,60}' | sed -E 's/.*\["//' | sed -E 's/.*(Googlebot|bingbot|YandexBot|OAI-SearchBot|ChatGPT-User|PerplexityBot|Applebot|DuckDuckBot|AhrefsBot|SemrushBot|MJ12bot|DotBot|PetalBot|facebookexternalhit|meta-externalagent|Amazonbot|curl).*/\1/' | sort | uniq -c | sort -rn | head -15 || true
           echo "--- запросов к приложению за последние 10 минут:"; awk -v t=$(( $(date +%s) - 600 )) -F'"ts":' '{split($2,a,","); if (a[1]+0>t) n++} END{print n+0}' /var/log/caddy/specvane-access.log 2>/dev/null || true
+          echo "--- что занимает диск:"; du -sh /srv/specvane/releases /srv/specvane/shared /var/lib/postgresql /var/log /var/cache/apt 2>/dev/null || true
+          for r in /srv/specvane/releases/*; do echo "  $(du -sh "$r/.next/server/route-cache" 2>/dev/null | cut -f1) route-cache в $(basename "$r")"; done
           echo "--- процессы:"; ps -eo pid,user,%cpu,%mem,rss,etime,comm --sort=-%mem | head -10
           echo "--- карты сайта файлами:"; (ls /srv/specvane/shared/sm/sitemaps 2>/dev/null | wc -l) || true
           systemctl status specvane-sitemaps --no-pager 2>/dev/null | head -4 || true
