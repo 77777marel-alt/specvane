@@ -13,6 +13,7 @@ import { previewProducts, previewChooseIf, CHIPS, tx } from '@/lib/preview'
 import { ProductView } from '@/components/views/ProductView'
 import { CompareView } from '@/components/views/CompareView'
 import { CategoryView } from '@/components/views/CategoryView'
+import { facetOptions, lightCard } from '@/lib/facets'
 import { BestView } from '@/components/views/BestView'
 import { getCategories } from '@/lib/data'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
@@ -998,8 +999,9 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
         const filters = await getFilterDefs(lang, cat)
         const tops = (await getBestSpecs(lang, cat)).map((x) => ({ label: x.label, href: sectionHref(lang, 'best', cat.slug, x.slug) }))
         if ((await getOverall(lang, cat)).length >= 5) tops.unshift({ label: overallText(lang).short, href: sectionHref(lang, 'best', cat.slug) })
-        return <CategoryView lang={lang} t={t} title={cat.name} items={items} brands={brands} crumbs={[home, catCrumb]} tops={tops} trends={await getTrends(lang, cat)}
-          browser={{ filters, compare: { cat: cat.key, base: sectionHref(lang, 'compare') } }}
+        return <CategoryView lang={lang} t={t} title={cat.name} items={items.slice(0, 48).map(lightCard)} brands={brands} crumbs={[home, catCrumb]} tops={tops} trends={await getTrends(lang, cat)}
+          browser={{ filters, compare: { cat: cat.key, base: sectionHref(lang, 'compare') }, total: items.length, options: facetOptions(items, filters),
+            src: `/api/catalog?lang=${lang}&cat=${encodeURIComponent(cat.key)}` }}
           extra={[
             guideFor(lang, cat.key) && { label: GUIDE_UI[lang].one + ': ' + cat.name, href: sectionHref(lang, 'guides', cat.slug) },
             (await getCategoryBrands(cat)).length >= 2 && { label: brandsText(lang).section, href: sectionHref(lang, 'brands', cat.slug) },

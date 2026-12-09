@@ -5,6 +5,7 @@ import { fill } from '@/lib/format'
 import { Breadcrumbs, type Crumb } from '../Breadcrumbs'
 import { ProductCard } from '../product/ProductCard'
 import { CategoryBrowser } from './CategoryBrowser'
+import type { FacetOption } from '@/lib/facets'
 import { Trends } from '../charts/Trends'
 
 /** Категория: заголовок, фильтры человеческим языком (чипы), сортировка, сетка карточек. */
@@ -12,7 +13,7 @@ export function CategoryView({ lang, t, title, intro, items, crumbs, brands, bro
   { lang: Locale; t: Dict; title: string; intro?: string; items: ProductCardData[]; chips?: string[]; crumbs: Crumb[]; brands?: string[]; tops?: { label: string; href: string }[]
     trends?: Parameters<typeof Trends>[0]['trends']
     extra?: { label: string; href: string }[]
-    browser?: { filters: { key: string; label: string; type: string; hib: boolean | null }[]; compare: { cat: string; base: string } } }) {
+    browser?: { filters: { key: string; label: string; type: string; hib: boolean | null }[]; compare: { cat: string; base: string }; total: number; options: Record<string, FacetOption[]>; src: string } }) {
   return (
     <>
       <Breadcrumbs items={crumbs} />
@@ -31,7 +32,7 @@ export function CategoryView({ lang, t, title, intro, items, crumbs, brands, bro
         </nav>
       )}
       {browser ? (
-        <CategoryBrowser lang={lang} items={items} filters={browser.filters} brands={brands ?? []} compare={browser.compare}
+        <CategoryBrowser lang={lang} items={items} total={browser.total} options={browser.options} src={browser.src} filters={browser.filters} brands={brands ?? []} compare={browser.compare}
           s={{ ...t.ui, models: t.ui.models }} />
       ) : (
         <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">

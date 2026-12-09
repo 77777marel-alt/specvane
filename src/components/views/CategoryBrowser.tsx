@@ -1,7 +1,8 @@
 'use client'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Locale } from '@/lib/i18n/config'
 import type { ProductCardData } from '@/lib/types'
+import type { FacetOption } from '@/lib/facets'
 import { ProductCard } from '../product/ProductCard'
 import { CompareTray } from '../compare/CompareTray'
 
@@ -19,10 +20,24 @@ const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w
 
 /**
  * Каталог категории: фильтры (бренд + характеристики), сортировка, «показать ещё», выбор для сравнения.
- * Всё считается в браузере по уже загруженному списку — мгновенно, без перезагрузки.
+ * Со страницей приходят только первые модели и готовые варианты фильтров; полный список
+ * подгружается одним запросом при первом нажатии (фильтр, сортировка, «показать ещё») —
+ * так страница лёгкая на телефоне, а дальше всё считается в браузере мгновенно.
  */
-export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
-  { lang: Locale; items: Item[]; filters: FilterDef[]; brands: string[]; s: BrowserStrings; compare: { cat: string; base: string } }) {
+export function CategoryBrowser({ lang, items: first, total, options, src, filters, brands, s, compare }:
+  { lang: Locale; items: Item[]; total: number; options: Record<string, FacetOption[]>; src: string; filters: FilterDef[]; brands: string[]; s: BrowserStrings; compare: { cat: string; base: string } }) {
+  const [all, setAll] = useState<Item[] | null>(first.length >= total ? first : null)
+  const [loading, setLoading] = useState(false)
+  const req = useRef<Promise<void> | null>(null)
+  const ensure = () => {
+    if (all || req.current) return
+    setLoading(true)
+    req.current = fetch(src).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((j: { items: Item[] }) => { if (j.items?.length) setAll(j.items) })
+      .catch(() => { req.current = null })
+      .finally(() => setLoading(false))
+  }
+  const items = all ?? first
   const [brandSel, setBrandSel] = useState<string[]>([])
   const [nums, setNums] = useState<Record<string, NumRange>>({})
   const [bools, setBools] = useState<string[]>([])
@@ -30,24 +45,6 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
   const [sort, setSort] = useState('new')
   const [limit, setLimit] = useState(PAGE)
   const [sheet, setSheet] = useState(false)
-
-  // варианты значений для каждого фильтра (только те, что реально встречаются)
-  const options = useMemo(() => {
-    const out: Record<string, { v: number | string | boolean; d: string; n: number }[]> = {}
-    for (const f of filters) {
-      const m = new Map<string, { v: number | string | boolean; d: string; n: number }>()
-      for (const it of items) {
-        const x = it.facets?.[f.key]; if (!x || x.v == null) continue
-        const k = String(x.v); const e = m.get(k)
-        if (e) e.n++; else m.set(k, { v: x.v, d: x.d, n: 1 })
-      }
-      const arr = [...m.values()]
-      if (f.type === 'number') arr.sort((a, b) => (a.v as number) - (b.v as number))
-      else arr.sort((a, b) => b.n - a.n)
-      out[f.key] = arr
-    }
-    return out
-  }, [items, filters])
 
   const usable = filters.filter((f) => {
     const o = options[f.key] ?? []
@@ -61,6 +58,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
     return list
   }, [usable, s])
 
+  const count = (n: number) => (all ? n : loading ? '…' : total)
   const active = brandSel.length + bools.length + Object.values(texts).filter((v) => v.length).length
     + Object.values(nums).filter((r) => r.min != null || r.max != null).length
 
@@ -102,7 +100,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
         <div className="flex flex-wrap gap-1.5">
           {brands.map((b) => (
             <button key={b} type="button" aria-pressed={brandSel.includes(b)} className={chip(brandSel.includes(b))}
-              onClick={() => { setBrandSel(toggle(brandSel, b)); setLimit(PAGE) }}>{b}</button>
+              onClick={() => { ensure(); setBrandSel(toggle(brandSel, b)); setLimit(PAGE) }}>{b}</button>
           ))}
         </div>
       </fieldset>
@@ -112,7 +110,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
           const r = nums[f.key] ?? {}
           const sel = (which: 'min' | 'max') => (
             <select aria-label={`${f.label}: ${which === 'min' ? s.from : s.to}`} value={r[which] ?? ''}
-              onChange={(e) => { setNums({ ...nums, [f.key]: { ...r, [which]: e.target.value === '' ? undefined : Number(e.target.value) } }); setLimit(PAGE) }}
+              onChange={(e) => { ensure(); setNums({ ...nums, [f.key]: { ...r, [which]: e.target.value === '' ? undefined : Number(e.target.value) } }); setLimit(PAGE) }}
               className="h-10 w-full rounded-xl border border-border bg-bg px-2 text-sm">
               <option value="">{which === 'min' ? s.from : s.to}: {s.any}</option>
               {o.map((x) => <option key={String(x.v)} value={String(x.v)}>{x.d}</option>)}
@@ -129,7 +127,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
           const on = bools.includes(f.key)
           return (
             <button key={f.key} type="button" aria-pressed={on} className={`${chip(on)} w-full text-start`}
-              onClick={() => { setBools(toggle(bools, f.key)); setLimit(PAGE) }}>
+              onClick={() => { ensure(); setBools(toggle(bools, f.key)); setLimit(PAGE) }}>
               {f.label}: {s.yesOnly}
             </button>
           )
@@ -142,7 +140,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
               {o.slice(0, 12).map((x) => {
                 const v = String(x.v)
                 return <button key={v} type="button" aria-pressed={cur.includes(v)} className={chip(cur.includes(v))}
-                  onClick={() => { setTexts({ ...texts, [f.key]: toggle(cur, v) }); setLimit(PAGE) }}>{x.d}</button>
+                  onClick={() => { ensure(); setTexts({ ...texts, [f.key]: toggle(cur, v) }); setLimit(PAGE) }}>{x.d}</button>
               })}
             </div>
           </fieldset>
@@ -166,16 +164,16 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
           <button type="button" onClick={() => setSheet(true)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium lg:hidden">
             {s.filters}{active > 0 && <span className="num rounded-full bg-accent px-1.5 text-xs text-accent-fg">{active}</span>}
           </button>
-          <span className="num text-sm text-muted">{fill(s.models, { n: shown.length })}</span>
+          <span className="num text-sm text-muted">{fill(s.models, { n: count(shown.length) })}</span>
           <label className="ms-auto flex items-center gap-2 text-sm">
             <span className="hidden text-muted sm:inline">{s.sort}</span>
-            <select value={sort} onChange={(e) => setSort(e.target.value)} className="h-10 max-w-[12rem] rounded-xl border border-border bg-bg px-2 text-sm">
+            <select value={sort} onChange={(e) => { ensure(); setSort(e.target.value) }} className="h-10 max-w-[12rem] rounded-xl border border-border bg-bg px-2 text-sm">
               {sorts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </label>
         </div>
 
-        {shown.length ? (
+        {shown.length || (!all && loading) ? (
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
             {shown.slice(0, limit).map((p) => (
               <ProductCard key={p.slug} lang={lang} p={p}
@@ -188,10 +186,10 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
             <button type="button" onClick={reset} className="mt-3 text-sm font-medium text-accent hover:underline">{s.reset}</button>
           </div>
         )}
-        {shown.length > limit && (
+        {(shown.length > limit || (!all && total > limit)) && (
           <div className="mt-6 text-center">
-            <button type="button" onClick={() => setLimit(limit + PAGE)} className="h-11 rounded-xl border border-border px-6 text-sm font-semibold hover:border-accent">
-              {s.showMore} ({shown.length - limit})
+            <button type="button" onClick={() => { ensure(); setLimit(limit + PAGE) }} className="h-11 rounded-xl border border-border px-6 text-sm font-semibold hover:border-accent">
+              {s.showMore} ({(all ? shown.length : total) - limit})
             </button>
           </div>
         )}
@@ -208,7 +206,7 @@ export function CategoryBrowser({ lang, items, filters, brands, s, compare }:
             {panel}
             <div className="fixed inset-x-0 bottom-0 border-t border-border bg-bg p-3">
               <button type="button" onClick={() => setSheet(false)} className="h-12 w-full rounded-xl bg-accent text-sm font-semibold text-accent-fg">
-                {fill(s.models, { n: shown.length })}
+                {fill(s.models, { n: count(shown.length) })}
               </button>
             </div>
           </div>
