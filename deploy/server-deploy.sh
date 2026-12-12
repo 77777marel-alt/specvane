@@ -51,10 +51,10 @@ install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile
 install -m 644 /tmp/specvane.caddy /etc/caddy/sites/specvane.caddy
 
 # старый кеш страниц (> 3 дней) чистим каждую ночь, чтобы не забить диск
-# + кеш страниц Next на диске (.next/server/route-cache) — растёт на ГБ в сутки (08–09.12: +4 ГБ); храним 2 суток
+# + кеш страниц Next на диске (.next/server/route-cache) — растёт на ГБ в сутки (до 11 ГБ за 3 дня к 12.12); чистим каждый час, храним 12 ч
 printf '%s\n' \
   '17 4 * * * root find /srv/specvane/releases -path "*/.next/cache/*" -type f -mmin +4320 -delete' \
-  '27 4 * * * root find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type f -mmin +2880 -delete; find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type d -empty -delete' \
+  '7 * * * * root find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type f -mmin +720 -delete; find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type d -empty -delete' \
   > /etc/cron.d/specvane-cache
 
 systemctl stop specvane-sitemaps.service 2>/dev/null || true
