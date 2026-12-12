@@ -59,6 +59,11 @@ printf '%s\n' \
 
 systemctl stop specvane-sitemaps.service 2>/dev/null || true
 ln -sfn "$BASE/releases/$REL" "$BASE/current"
+# Lukingo (соседний сайт, свой репозиторий): лимит памяти 1,5 ГБ (12.12 упирался в 900 МБ). set-property действует сразу, без перезапуска, и переживает выкладки Lukingo (system.control важнее drop-in).
+if systemctl list-unit-files lukingo.service >/dev/null 2>&1; then
+  systemctl set-property lukingo.service MemoryHigh=1400M MemoryMax=1536M || true
+  echo "--- lukingo: $(systemctl show lukingo -p MemoryMax -p MemoryHigh -p Environment | tr '\n' ' ')"
+fi
 systemctl daemon-reload
 systemctl enable specvane >/dev/null
 systemctl restart specvane
