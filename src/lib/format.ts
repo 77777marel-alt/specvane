@@ -10,8 +10,13 @@ export function money(l: Locale, amount: number, currency: string) {
   return new Intl.NumberFormat(intl(l), { style: 'currency', currency, maximumFractionDigits: amount >= 100 ? 0 : 2 }).format(amount)
 }
 
+// Создание Intl.NumberFormat дороже самого форматирования в десятки раз, а чисел на странице тысячи — держим готовые.
+const numberFormats = new Map<string, Intl.NumberFormat>()
 export function number(l: Locale, v: number, digits = 0) {
-  return new Intl.NumberFormat(intl(l), { maximumFractionDigits: digits }).format(v)
+  const k = `${l}|${digits}`
+  let f = numberFormats.get(k)
+  if (!f) numberFormats.set(k, (f = new Intl.NumberFormat(intl(l), { maximumFractionDigits: digits })))
+  return f.format(v)
 }
 
 export function date(l: Locale, iso: string) {

@@ -7,6 +7,7 @@ import { getDict } from './i18n'
 import { fill, number } from './format'
 import { sectionHref } from './routes'
 import { GUIDE_CATS } from './guides'
+import { facetOptions, lightCard } from './facets'
 import type { ProductCardData, ProductView, SpecGroup, SpecValue } from './types'
 
 // Каталог из Supabase. Все функции кешируются (каталог меняется ночным импортом).
@@ -87,45 +88,127 @@ export async function getFilterDefs(lang: Locale, cat: Category): Promise<Filter
   return defs.filter((d) => d.isFilter).map((d) => ({ key: d.key, label: d.label, type: d.type, hib: d.hib }))
 }
 
-/** Все активные модели категории (для списка, альтернатив и sitemap). */
-export async function getCategoryProducts(lang: Locale, cat: Category): Promise<(ProductCardData & { release: string | null })[]> {
+// ---------- список моделей категории ----------
+// До 26.12.2026 список (до 2000 моделей, 2–3 МБ) лежал в 'use cache' отдельно для каждого языка и читался заново для КАЖДОЙ
+// страницы товара и сравнения. Кеш Next (50 МБ) вмещал 15–20 таких списков, остальное вытеснялось: каждая страница снова
+// выгружала из базы 2000 моделей и собирала их строки. Процесс упирался в ядро и падал по памяти.
+// Теперь: сырые данные категории лежат в памяти процесса один раз на все языки (от языка зависят только подписи),
+// а карточки собираются только для тех моделей, которые попадут на страницу.
+// ВАЖНО: rawProducts и cards вызывать только внутри функций с 'use cache' (или в route handler), в кеш класть короткий результат.
+function memo<T>(max: number, ttlMs: number) {
+  const m = new Map<string, { at: number; p: Promise<T> }>()
+  return (key: string, load: () => Promise<T>): Promise<T> => {
+    const now = Date.now()
+    const hit = m.get(key)
+    if (hit && now - hit.at < ttlMs) { m.delete(key); m.set(key, hit); return hit.p }
+    const p = load()
+    m.delete(key); m.set(key, { at: now, p })
+    p.catch(() => { if (m.get(key)?.p === p) m.delete(key) })
+    while (m.size > max) m.delete(m.keys().next().value!)
+    return p
+  }
+}
+
+type Raw = { slug: string; name: string; brand: string; image: string | null; release: string | null; t: number | null; v: Record<number, number | boolean | string> }
+const rawMemo = memo<Raw[]>(40, 3 * 3600e3)
+
+/** Модели категории без привязки к языку: значения характеристик карточки и фильтров по id. */
+function rawProducts(categoryId: number, defs: Def[]): Promise<Raw[]> {
+  return rawMemo(String(categoryId), async () => {
+    const s = db()
+    if (!s) return []
+    const keys = cardKeys(defs)
+    const { data, error } = await s.from('products')
+      .select('slug, name, release_date, brands!inner(name), product_images(url, sort), product_specs(spec_id, value_num, value_bool, value_text)')
+      .eq('category_id', categoryId).eq('status', 'active')
+      .in('product_specs.spec_id', defs.filter((d) => keys.includes(d.key) || d.isFilter).map((d) => d.id))
+      .order('release_date', { ascending: false, nullsFirst: false })
+      .limit(2000)
+    if (error) throw new Error(`products ${categoryId}: ${error.message}`) // ошибку базы не запоминаем как пустую категорию
+    type Row = { slug: string; name: string; release_date: string | null; brands: { name: string }; product_images: { url: string; sort: number }[]; product_specs: SpecRow[] }
+    return ((data ?? []) as unknown as Row[]).map((p) => {
+      const v: Raw['v'] = {}
+      for (const r of p.product_specs) { const x = r.value_num ?? r.value_bool ?? r.value_text; if (x != null) v[r.spec_id] = x }
+      let img: { url: string; sort: number } | null = null
+      for (const x of p.product_images) if (!img || x.sort < img.sort) img = x
+      return { slug: p.slug, name: p.name, brand: p.brands.name, image: img?.url ?? null, release: p.release_date, t: p.release_date ? Date.parse(p.release_date) : null, v }
+    }).sort((a, b) => Number(!a.image) - Number(!b.image)) // модели без фото — в конец списка (порядок внутри сохраняется)
+  })
+}
+
+export type CatalogCard = ProductCardData & { release: string | null }
+
+/** Сборщик карточки на нужном языке. */
+function cardMaker(lang: Locale, cat: Category, defs: Def[]) {
+  const t = getDict(lang)
+  const keys = cardKeys(defs)
+  const cardDefs = defs.filter((d) => keys.includes(d.key) || d.isFilter)
+  const currency = MARKETS[lang].currency
+  return (p: Raw): CatalogCard => {
+    const specs = new Map<string, SpecValue>()
+    const facets: NonNullable<ProductCardData['facets']> = {}
+    for (const d of cardDefs) {
+      const v = p.v[d.id]
+      if (v == null) continue
+      const text = display(lang, d, v, t.ui.yes, t.ui.no)
+      specs.set(d.key, { key: d.key, label: d.label, value: v, display: text, higherIsBetter: d.hib })
+      if (d.isFilter) facets[d.key] = { v, d: text }
+    }
+    return {
+      slug: p.slug, href: `/${lang}/${cat.slug}/${p.slug}`, name: p.name, brand: p.brand, image: p.image,
+      price: null, currency, release: p.release, keySpecs: keys.map((k) => specs.get(k)).filter(Boolean) as SpecValue[], facets,
+    }
+  }
+}
+
+const cardsMemo = memo<CatalogCard[]>(8, 3600e3)
+
+/** Все карточки категории на языке — для страниц-списков. Не для страниц товаров и сравнений. */
+async function cards(lang: Locale, cat: Category): Promise<CatalogCard[]> {
+  const { defs } = await getDefs(cat.id, lang)
+  return cardsMemo(`${lang}|${cat.id}`, async () => (await rawProducts(cat.id, defs)).map(cardMaker(lang, cat, defs)))
+}
+
+/** Полный список для /api/catalog (фильтры на странице категории). */
+export const getCatalogForApi = cards
+
+/** Всё, что нужно странице категории: первые карточки, бренды, варианты фильтров и общее число — без полного списка. */
+export async function getCategoryPage(lang: Locale, cat: Category) {
   'use cache'
   cacheLife('days'); cacheTag('products')
-  const s = db()
-  if (!s) return []
+  const [items, filters] = await Promise.all([cards(lang, cat), getFilterDefs(lang, cat)])
+  const count = new Map<string, number>()
+  items.forEach((i) => count.set(i.brand, (count.get(i.brand) ?? 0) + 1))
+  return {
+    total: items.length, filters, options: facetOptions(items, filters),
+    brands: [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)!),
+    items: items.slice(0, 48).map(lightCard),
+  }
+}
+
+/** Несколько моделей бренда с фото (для страниц кодов ошибок). */
+export async function getBrandModels(lang: Locale, cat: Category, brand: string, limit = 4): Promise<CatalogCard[]> {
+  'use cache'
+  cacheLife('days'); cacheTag('products')
   const { defs } = await getDefs(cat.id, lang)
-  const CARD_KEYS = cardKeys(defs)
-  const cardDefs = defs.filter((d) => CARD_KEYS.includes(d.key) || d.isFilter)
-  const { data } = await s.from('products')
-    .select('slug, name, release_date, brands!inner(name), product_images(url, sort), product_specs(spec_id, value_num, value_bool, value_text)')
-    .eq('category_id', cat.id).eq('status', 'active')
-    .in('product_specs.spec_id', cardDefs.map((d) => d.id))
-    .order('release_date', { ascending: false, nullsFirst: false })
-    .limit(2000)
-  type Row = { slug: string; name: string; release_date: string | null; brands: { name: string }; product_images: { url: string; sort: number }[]; product_specs: SpecRow[] }
-  const currency = MARKETS[lang].currency
-  return ((data ?? []) as unknown as Row[]).map((p) => {
-    const specs = specValues(lang, cardDefs, p.product_specs)
-    return {
-      slug: p.slug, href: `/${lang}/${cat.slug}/${p.slug}`, name: p.name, brand: p.brands.name,
-      image: [...p.product_images].sort((a, b) => a.sort - b.sort)[0]?.url ?? null,
-      price: null, currency, release: p.release_date,
-      keySpecs: CARD_KEYS.map((k) => specs.find((x) => x.key === k)).filter(Boolean) as SpecValue[],
-      facets: Object.fromEntries(specs.filter((x) => defs.find((d) => d.key === x.key)?.isFilter).map((x) => [x.key, { v: x.value, d: x.display }])),
-    }
-  }).sort((a, b) => Number(!a.image) - Number(!b.image)) // модели без фото — в конец списка (порядок внутри сохраняется)
+  return (await rawProducts(cat.id, defs)).filter((p) => p.brand === brand && p.image).slice(0, limit).map(cardMaker(lang, cat, defs))
 }
 
 /** Предыдущее поколение той же линейки: «Galaxy S24 Ultra» → «Galaxy S23 Ultra», «iPhone 17 Pro» → «iPhone 16 Pro». */
-export async function getPrevGeneration(lang: Locale, cat: Category, brand: string, name: string) {
+async function prevGenerationSlug(lang: Locale, cat: Category, brand: string, name: string): Promise<string | null> {
+  'use cache'
+  cacheLife('days'); cacheTag('products')
   const m = /^(.*?)(\d{1,4})(\D.*)?$/.exec(name)
   if (!m) return null
   const gen = Number(m[2])
   if (!(gen > 1)) return null
   const target = `${m[1]}${gen - 1}${m[3] ?? ''}`.toLowerCase()
-  const all = await getCategoryProducts(lang, cat)
-  const prev = all.find((x) => x.brand === brand && x.name.toLowerCase() === target)
-  return prev ? getProduct(lang, cat, prev.slug) : null
+  const { defs } = await getDefs(cat.id, lang)
+  return (await rawProducts(cat.id, defs)).find((x) => x.brand === brand && x.name.toLowerCase() === target)?.slug ?? null
+}
+export async function getPrevGeneration(lang: Locale, cat: Category, brand: string, name: string) {
+  const slug = await prevGenerationSlug(lang, cat, brand, name)
+  return slug ? getProduct(lang, cat, slug) : null
 }
 
 /** Характеристики, по которым есть страницы «Топ-N по …» (числовые, с направлением, данные у ≥30 моделей). */
@@ -168,31 +251,42 @@ export async function getBest(lang: Locale, cat: Category, specSlug: string): Pr
 }
 
 /** «Похожие, но лучше по X»: для главных характеристик — самая похожая модель (того же времени), которая лучше на ≥10%. */
-export async function getBetterAlternatives(lang: Locale, cat: Category, cur: { slug: string; release?: string | null; keySpecs: SpecValue[] }) {
-  const all = await getCategoryProducts(lang, cat)
-  const me = all.find((x) => x.slug === cur.slug) ?? { ...cur, release: cur.release ?? null }
-  const nums = (p: { keySpecs: SpecValue[] }) => Object.fromEntries(p.keySpecs.filter((k) => typeof k.value === 'number' && (k.value as number) > 0).map((k) => [k.key, k.value as number]))
-  const mine = nums(me)
-  const t0 = me.release ? Date.parse(me.release) : null
+export async function getBetterAlternatives(lang: Locale, cat: Category, cur: { slug: string; release?: string | null; keySpecs: SpecValue[] }): Promise<(ProductCardData & { why: string })[]> {
+  'use cache'
+  cacheLife('days'); cacheTag('products')
+  const { defs } = await getDefs(cat.id, lang)
+  const all = await rawProducts(cat.id, defs)
+  const byKey = new Map(defs.map((d) => [d.key, d]))
+  const me = all.find((x) => x.slug === cur.slug)
+  // главные характеристики модели: из списка категории, а если её там нет (больше 2000 моделей) — со страницы
+  const mine: { d: Def; v: number | boolean | string }[] = me
+    ? cardKeys(defs).map((k) => byKey.get(k)!).filter((d) => me.v[d.id] != null).map((d) => ({ d, v: me.v[d.id] }))
+    : cur.keySpecs.filter((k) => byKey.has(k.key) && k.value != null).map((k) => ({ d: byKey.get(k.key)!, v: k.value! }))
+  const nums = mine.filter((x): x is { d: Def; v: number } => typeof x.v === 'number' && x.v > 0)
+  const t0 = me ? me.t : cur.release ? Date.parse(cur.release) : null
+  const make = cardMaker(lang, cat, defs)
+  const t = getDict(lang)
+  const taken = new Set([cur.slug])
   const out: (ProductCardData & { why: string })[] = []
-  for (const k of me.keySpecs) {
-    if (k.higherIsBetter == null || typeof k.value !== 'number' || !(k.value > 0)) continue
-    let best: { p: (typeof all)[number]; d: number; pct: number; disp: string } | null = null
+  for (const { d: def, v: mv } of nums) {
+    if (def.hib == null) continue
+    let best: { p: Raw; d: number; pct: number; v: number } | null = null
     for (const p of all) {
-      if (p.slug === me.slug || out.some((o) => o.slug === p.slug)) continue
-      if (t0 && p.release && Math.abs(Date.parse(p.release) - t0) > 400 * 86400e3) continue
-      const v = p.keySpecs.find((x) => x.key === k.key)
-      if (!v || typeof v.value !== 'number') continue
-      const pct = k.higherIsBetter ? (v.value - k.value) / k.value : (k.value - v.value) / k.value
-      if (pct < 0.1) continue
-      const other = nums(p)
+      const v = p.v[def.id]
+      if (typeof v !== 'number') continue
+      const pct = def.hib ? (v - mv) / mv : (mv - v) / mv
+      if (pct < 0.1 || taken.has(p.slug)) continue
+      if (t0 && p.t && Math.abs(p.t - t0) > 400 * 86400e3) continue
       let d = 0, n = 0
-      for (const [key, x] of Object.entries(mine)) if (key !== k.key && other[key]) { d += Math.abs(Math.log(other[key] / x)); n++ }
+      for (const x of nums) { if (x.d.id === def.id) continue; const o = p.v[x.d.id]; if (typeof o === 'number' && o > 0) { d += Math.abs(Math.log(o / x.v)); n++ } }
       if (!n) continue
       d /= n
-      if (!best || d < best.d) best = { p, d, pct, disp: v.display }
+      if (!best || d < best.d) best = { p, d, pct, v }
     }
-    if (best && best.d < 0.35) out.push({ ...best.p, why: `${k.label}: ${best.disp} (${k.higherIsBetter ? '+' : '−'}${Math.round(best.pct * 100)}%)` })
+    if (best && best.d < 0.35) {
+      taken.add(best.p.slug)
+      out.push({ ...make(best.p), why: `${def.label}: ${display(lang, def, best.v, t.ui.yes, t.ui.no)} (${def.hib ? '+' : '−'}${Math.round(best.pct * 100)}%)` })
+    }
     if (out.length >= 4) break
   }
   return out
@@ -303,11 +397,9 @@ export async function getProduct(lang: Locale, cat: Category, slug: string): Pro
   })
 
   // альтернативы: ближайшие по дате выхода модели той же категории
-  const all = await getCategoryProducts(lang, cat)
   const t0 = p.release_date ? Date.parse(p.release_date) : 0
-  const alternatives = all.filter((x) => x.slug !== p.slug)
-    .sort((a, b) => Math.abs((a.release ? Date.parse(a.release) : 0) - t0) - Math.abs((b.release ? Date.parse(b.release) : 0) - t0))
-    .slice(0, 4)
+  const alternatives = (await rawProducts(cat.id, defs)).filter((x) => x.slug !== p.slug)
+    .map((x) => ({ x, d: Math.abs((x.t ?? 0) - t0) })).sort((a, b) => a.d - b.d).slice(0, 4).map(({ x }) => x).map(cardMaker(lang, cat, defs))
 
   return {
     slug: p.slug, href: `/${lang}/${cat.slug}/${p.slug}`, name: p.name, brand: p.brands.name, image: images[0] ?? null, images, credits, docs,
@@ -398,7 +490,7 @@ export async function getCrossLinks(lang: Locale, cat: Category, me: { slug: str
     const { data } = await s.from('categories').select('id').eq('key', key).maybeSingle()
     const other = data ? await categoryById(lang, data.id) : null
     if (!other) continue
-    const all = await getCategoryProducts(lang, other)
+    const all = await rawProducts(other.id, (await getDefs(other.id, lang)).defs)
     const pick = [...all.filter((p) => p.brand === me.brand), ...all.filter((p) => p.brand !== me.brand)].slice(0, 3)
     if (pick.length) out.push({ cat: other.name, links: pick.map((p) => ({ name: `${p.brand} ${p.name}`, href: compareHref(lang, ...([me.slug, p.slug].sort((u, v) => u.localeCompare(v)) as [string, string])) })) })
   }
@@ -507,7 +599,7 @@ export async function getIndexableComparisons(): Promise<{ a: string; b: string;
 export async function getTrends(lang: Locale, cat: Category) {
   'use cache'
   cacheLife('days'); cacheTag('products')
-  const [items, filters] = await Promise.all([getCategoryProducts(lang, cat), getFilterDefs(lang, cat)])
+  const [items, filters] = await Promise.all([cards(lang, cat), getFilterDefs(lang, cat)])
   const out: { key: string; label: string; hib: boolean; years: { year: number; n: number; v: number; d: string }[] }[] = []
   for (const f of filters) {
     if (f.type !== 'number' || f.hib == null) continue
@@ -548,7 +640,7 @@ export async function getHomeShowcase(lang: Locale) {
     if (!row) continue
     const cat = await categoryById(lang, row.id)
     if (!cat) continue
-    const all = await getCategoryProducts(lang, cat)
+    const all = await cards(lang, cat)
     const withImg = all.filter((p) => p.image)
     // новинки: свежие модели с фото, известные бренды вперёд, не больше 2 моделей одного бренда
     const perBrand = new Map<string, number>()
@@ -667,7 +759,7 @@ export async function getBrandVs(lang: Locale, cat: Category, aSlug: string, bSl
     if (out.length >= 14) break
   }
   const both = out.filter((r) => r.a && r.b).length
-  const all = await getCategoryProducts(lang, cat)
+  const all = await cards(lang, cat)
   return { a, b, rows: out, both, wa, wb, latestA: all.filter((p) => p.brand === a.name).slice(0, 4), latestB: all.filter((p) => p.brand === b.name).slice(0, 4) }
 }
 
@@ -687,7 +779,7 @@ const nice = (x: number) => { const p = 10 ** Math.floor(Math.log10(Math.abs(x) 
 export async function getLists(lang: Locale, cat: Category): Promise<ListDef[]> {
   'use cache'
   cacheLife('days'); cacheTag('products')
-  const [defsAll, items] = await Promise.all([getDefs(cat.id, lang), getCategoryProducts(lang, cat)])
+  const [defsAll, items] = await Promise.all([getDefs(cat.id, lang), cards(lang, cat)])
   const defs = defsAll.defs.filter((d) => d.isFilter)
   const total = items.length
   if (total < 20) return []
@@ -717,15 +809,19 @@ export async function getLists(lang: Locale, cat: Category): Promise<ListDef[]> 
   return out.sort((a, b) => b.n - a.n).slice(0, 40)
 }
 
+/** Больше стольких моделей подборка на странице не показывает. */
+const LIST_MAX = 96
 /** Модели подборки (сначала новые и с фото). */
-export async function getListItems(lang: Locale, cat: Category, slug: string) {
+export async function getListItems(lang: Locale, cat: Category, slug: string): Promise<{ def: ListDef; total: number; items: ProductCardData[] } | null> {
+  'use cache'
+  cacheLife('days'); cacheTag('products')
   const def = (await getLists(lang, cat)).find((x) => x.slug === slug)
   if (!def) return null
-  const items = (await getCategoryProducts(lang, cat)).filter((p) => {
+  const items = (await cards(lang, cat)).filter((p) => {
     const v = p.facets?.[def.key]?.v
     return def.kind === 'with' ? v === true : typeof v === 'number' && (def.kind === 'min' ? v >= def.value! : v <= def.value!)
   })
-  return { def, items }
+  return { def, total: items.length, items: items.slice(0, LIST_MAX) }
 }
 
 // ---------- «Лучшие в 2026» по общей оценке: средневзвешенный перцентиль по важным характеристикам ----------
@@ -733,22 +829,24 @@ const DIMS = ['width', 'height', 'depth', 'depth_mm', 'thickness', 'height_adjus
 const PORTABLE = ['smartphones', 'tablets', 'laptops', 'headphones', 'smartwatches', 'cameras', 'power-banks', 'speakers']
 export type OverallItem = ProductCardData & { score: number; strengths: { label: string; p: number }[] }
 
-/** Значения числовых характеристик всех активных моделей категории (общие для всех языков, кеш на час). */
-async function getSpecValues(categoryId: number, specIds: number[]): Promise<Record<string, Record<number, number | boolean>>> {
-  'use cache'
-  cacheLife('days'); cacheTag('products')
-  const s = db()
-  const out: Record<string, Record<number, number | boolean>> = {}
-  if (!s) return out
-  for (let page = 0; page < 20; page++) {
-    const { data } = await s.from('product_specs').select('spec_id, value_num, value_bool, products!inner(slug, category_id, status)')
-      .eq('products.category_id', categoryId).eq('products.status', 'active').in('spec_id', specIds).or('value_num.not.is.null,value_bool.not.is.null')
-      .order('product_id').order('spec_id').range(page * 1000, page * 1000 + 999)
-    const rows = (data ?? []) as unknown as { spec_id: number; value_num: number | null; value_bool: boolean | null; products: { slug: string } }[]
-    for (const r of rows) (out[r.products.slug] ??= {})[r.spec_id] = r.value_num != null ? Number(r.value_num) : !!r.value_bool
-    if (rows.length < 1000) break
-  }
-  return out
+const specValuesMemo = memo<Record<string, Record<number, number | boolean>>>(16, 3 * 3600e3)
+/** Значения числовых характеристик всех активных моделей категории (общие для всех языков). */
+function getSpecValues(categoryId: number, specIds: number[]): Promise<Record<string, Record<number, number | boolean>>> {
+  return specValuesMemo(`${categoryId}|${[...specIds].sort((a, b) => a - b).join()}`, async () => {
+    const s = db()
+    const out: Record<string, Record<number, number | boolean>> = {}
+    if (!s) return out
+    for (let page = 0; page < 20; page++) {
+      const { data, error } = await s.from('product_specs').select('spec_id, value_num, value_bool, products!inner(slug, category_id, status)')
+        .eq('products.category_id', categoryId).eq('products.status', 'active').in('spec_id', specIds).or('value_num.not.is.null,value_bool.not.is.null')
+        .order('product_id').order('spec_id').range(page * 1000, page * 1000 + 999)
+      if (error) throw new Error(`product_specs ${categoryId}: ${error.message}`)
+      const rows = (data ?? []) as unknown as { spec_id: number; value_num: number | null; value_bool: boolean | null; products: { slug: string } }[]
+      for (const r of rows) (out[r.products.slug] ??= {})[r.spec_id] = r.value_num != null ? Number(r.value_num) : !!r.value_bool
+      if (rows.length < 1000) break
+    }
+    return out
+  })
 }
 
 export async function getOverall(lang: Locale, cat: Category, limit = 20): Promise<OverallItem[]> {
@@ -756,7 +854,7 @@ export async function getOverall(lang: Locale, cat: Category, limit = 20): Promi
   cacheLife('days'); cacheTag('products')
   const s = db()
   if (!s) return []
-  const [{ defs }, stats, items] = await Promise.all([getDefs(cat.id, lang), getSpecStats(cat.id), getCategoryProducts(lang, cat)])
+  const [{ defs }, stats, items] = await Promise.all([getDefs(cat.id, lang), getSpecStats(cat.id), cards(lang, cat)])
   // все числовые характеристики с направлением «больше/меньше — лучше» и статистикой; без габаритов; вес — только у переносной техники
   const scored = defs.filter((d) => d.type === 'number' && d.hib != null && (stats[d.id]?.n ?? 0) >= 30
     && !DIMS.includes(d.key) && (!/^weight/.test(d.key) || PORTABLE.includes(cat.key)))
@@ -797,7 +895,7 @@ export async function getOverall(lang: Locale, cat: Category, limit = 20): Promi
 import USECASES from '../../data/usecases/defs.json'
 type UseRule = { key: string; op: 'gte' | 'lte' | 'is' | 'match'; value: number | boolean | string; show?: string }
 export type UseCase = { slug: string; cat: string; rules: UseRule[]; sort: { key: string; dir: 'asc' | 'desc' } }
-export type UseCaseResult = { uc: UseCase; criteria: { label: string; text: string }[]; items: ProductCardData[] }
+export type UseCaseResult = { uc: UseCase; criteria: { label: string; text: string }[]; total: number; items: ProductCardData[] }
 
 /** Модели, подходящие под правила подборки; правила по характеристикам, которых нет в базе категории, — подборка не строится. */
 export async function getUseCases(lang: Locale, cat: Category): Promise<UseCaseResult[]> {
@@ -805,7 +903,7 @@ export async function getUseCases(lang: Locale, cat: Category): Promise<UseCaseR
   cacheLife('days'); cacheTag('products')
   const ucs = (USECASES as UseCase[]).filter((u) => u.cat === cat.key)
   if (!ucs.length) return []
-  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), getCategoryProducts(lang, cat)])
+  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), cards(lang, cat)])
   const byKey = new Map(defs.map((d) => [d.key, d]))
   const need = [...new Set(ucs.flatMap((u) => [...u.rules.map((r) => r.key), u.sort.key]))].map((k) => byKey.get(k)).filter((d): d is Def => !!d && !d.isFilter)
   const vals = need.length ? await getSpecValues(cat.id, need.map((d) => d.id)) : {}
@@ -835,7 +933,7 @@ export async function getUseCases(lang: Locale, cat: Category): Promise<UseCaseR
       const text = r.op === 'is' ? (r.value ? t.ui.yes : t.ui.no) : r.op === 'match' ? (r.show ?? String(r.value)) : sign + display(lang, d, Number(r.value), t.ui.yes, t.ui.no)
       return { label: d.label, text }
     })
-    out.push({ uc, criteria, items: list })
+    out.push({ uc, criteria, total: list.length, items: list.slice(0, LIST_MAX) })
   }
   return out
 }
@@ -851,7 +949,7 @@ export async function getSizeData(lang: Locale, catKey: string): Promise<SizeIte
   if (!(SIZE_CATS as readonly string[]).includes(catKey)) return []
   const cat = await getCategoryByKey(lang, catKey)
   if (!cat) return []
-  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), getCategoryProducts(lang, cat)])
+  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), cards(lang, cat)])
   const byKey = new Map(defs.map((d) => [d.key, d]))
   const want = ['width', 'height', 'thickness', 'depth_mm', 'case_size', 'display_size'].map((k) => byKey.get(k)).filter((d): d is Def => !!d)
   const vals = await getSpecValues(cat.id, want.filter((d) => !d.isFilter).map((d) => d.id))
@@ -910,7 +1008,7 @@ export async function getNoiseData(lang: Locale, catKey: string): Promise<{ item
   if (!(NOISE_CATS as readonly string[]).includes(catKey)) return { items: [], base: null }
   const cat = await getCategoryByKey(lang, catKey)
   if (!cat) return { items: [], base: null }
-  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), getCategoryProducts(lang, cat)])
+  const [{ defs }, items] = await Promise.all([getDefs(cat.id, lang), cards(lang, cat)])
   const d = defs.find((x) => x.key === 'noise')
   if (!d) return { items: [], base: `/${lang}/${cat.slug}` }
   const vals = d.isFilter ? {} : await getSpecValues(cat.id, [d.id])
