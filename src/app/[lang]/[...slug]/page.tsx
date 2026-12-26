@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation'
 import { isLocale, LOCALES, type Locale } from '@/lib/i18n/config'
 import { getDict } from '@/lib/i18n'
 import { INFO_PAGES, MANUAL_SLUG, SLUGS, resolveSlug, sectionHref, type InfoPage } from '@/lib/routes'
-import { getCategory, getCategoryProducts, getProduct, getComparison, getCompareLinks, getTopComparisons, getFilterDefs, getPositions, getPrevGeneration, getBest, getBestSpecs, getBetterAlternatives, getCrossLinks, getTrends, getCategoryByKey, getGlossaryLinks, getCategoryBrands, getBrandPairs, getBrandVs, todayMs, getLists, getListItems, getOverall, getUseCases, NEUTRAL_CATS } from '@/lib/catalog'
+import { getCategory, getCategoryPage, getBrandModels, getProduct, getComparison, getCompareLinks, getTopComparisons, getFilterDefs, getPositions, getPrevGeneration, getBest, getBestSpecs, getBetterAlternatives, getCrossLinks, getTrends, getCategoryByKey, getGlossaryLinks, getCategoryBrands, getBrandPairs, getBrandVs, todayMs, getLists, getListItems, getOverall, getUseCases, NEUTRAL_CATS } from '@/lib/catalog'
 import { permanentRedirect } from 'next/navigation'
 import { number, fill } from '@/lib/format'
 import { alternates } from '@/lib/seo'
@@ -130,12 +130,12 @@ export async function generateMetadata({ params }: PageProps<'/[lang]/[...slug]'
     if (uc) {
       const it = ucItem(lang, uc.uc.slug)
       return { title: `${it.title} · Specvane`, description: `${it.lead} ${uc.items.slice(0, 4).map((p) => `${p.brand} ${p.name}`).join(', ')}`.slice(0, 300),
-        alternates: alternates(lang, (l) => (cat.slugs[l] ? sectionHref(l, 'lists', cat.slugs[l]!, slug[2]) : null)), robots: uc.items.length >= 10 ? undefined : { index: false, follow: true } }
+        alternates: alternates(lang, (l) => (cat.slugs[l] ? sectionHref(l, 'lists', cat.slugs[l]!, slug[2]) : null)), robots: uc.total >= 10 ? undefined : { index: false, follow: true } }
     }
     const r = await getListItems(lang, cat, slug[2])
     if (!r) return {}
     const title = listTitle(lang, cat.name, r.def)
-    return { title: `${title} · Specvane`, description: `${fill(lt.lead, { n: r.items.length })} ${r.items.slice(0, 5).map((p) => `${p.brand} ${p.name}`).join(', ')}`.slice(0, 300),
+    return { title: `${title} · Specvane`, description: `${fill(lt.lead, { n: r.total })} ${r.items.slice(0, 5).map((p) => `${p.brand} ${p.name}`).join(', ')}`.slice(0, 300),
       alternates: alternates(lang, (l) => (cat.slugs[l] ? sectionHref(l, 'lists', cat.slugs[l]!, slug[2]) : null)) }
   }
   if (key === 'brands' && (slug.length === 2 || slug.length === 3)) {
@@ -245,8 +245,8 @@ export async function generateMetadata({ params }: PageProps<'/[lang]/[...slug]'
     const path = (l: Locale) => (cat.slugs[l] ? `/${l}/${[cat.slugs[l], ...slug.slice(1)].join('/')}` : null)
     const t = getDict(lang)
     if (slug.length === 1) {
-      const items = await getCategoryProducts(lang, cat)
-      return { title: `${cat.name}: ${t.ui.allSpecs} · Specvane`, description: `${cat.name} — ${items.length} ${t.ui.compare.toLowerCase()}`,
+      const { total } = await getCategoryPage(lang, cat)
+      return { title: `${cat.name}: ${t.ui.allSpecs} · Specvane`, description: `${cat.name} — ${total} ${t.ui.compare.toLowerCase()}`,
         alternates: alternates(lang, path) }
     }
     const p = await getProduct(lang, cat, slug[1])
@@ -293,10 +293,10 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
     const catCrumb = { name: cat.name, href: `/${lang}/${cat.slug}` }
     const idx = { name: lt.section, href: sectionHref(lang, 'lists', cat.slug) }
     const [lists, ucsAll] = await Promise.all([getLists(lang, cat), getUseCases(lang, cat)])
-    const ucs = ucsAll.filter((x) => x.items.length >= 5)
+    const ucs = ucsAll.filter((x) => x.total >= 5)
     if (!lists.length && !ucs.length) notFound()
     const ut = useCasesText(lang)
-    const ucLinks = (skip?: string) => ucs.filter((x) => x.uc.slug !== skip).map((x) => ({ label: `${ucItem(lang, x.uc.slug).title} (${x.items.length})`, href: sectionHref(lang, 'lists', cat.slug, x.uc.slug) }))
+    const ucLinks = (skip?: string) => ucs.filter((x) => x.uc.slug !== skip).map((x) => ({ label: `${ucItem(lang, x.uc.slug).title} (${x.total})`, href: sectionHref(lang, 'lists', cat.slug, x.uc.slug) }))
     const links = (skip?: string) => lists.filter((x) => x.slug !== skip).map((x) => ({ label: `${listTitle(lang, cat.name, x)} (${x.n})`, href: sectionHref(lang, 'lists', cat.slug, x.slug) }))
     if (slug.length === 2) {
       return (
@@ -319,7 +319,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
       if (!u.items.length) notFound()
       return (
         <>
-          <CategoryView lang={lang} t={t} title={it.title} intro={`${it.lead} ${fill(lt.lead, { n: u.items.length })}`} items={u.items.slice(0, 96)}
+          <CategoryView lang={lang} t={t} title={it.title} intro={`${it.lead} ${fill(lt.lead, { n: u.total })}`} items={u.items.slice(0, 96)}
             crumbs={[home, catCrumb, idx, { name: it.title, href: sectionHref(lang, 'lists', cat.slug, slug[2]) }]}
             extra={[{ label: lt.all, href: sectionHref(lang, 'lists', cat.slug) }]} />
           <section className="mt-6 rounded-2xl border border-border p-4" aria-label={ut.criteria}>
@@ -338,7 +338,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
     const title = listTitle(lang, cat.name, r.def)
     return (
       <>
-        <CategoryView lang={lang} t={t} title={title} intro={fill(lt.lead, { n: r.items.length })} items={r.items.slice(0, 96)} crumbs={[home, catCrumb, idx, { name: title, href: sectionHref(lang, 'lists', cat.slug, slug[2]) }]}
+        <CategoryView lang={lang} t={t} title={title} intro={fill(lt.lead, { n: r.total })} items={r.items.slice(0, 96)} crumbs={[home, catCrumb, idx, { name: title, href: sectionHref(lang, 'lists', cat.slug, slug[2]) }]}
           extra={[{ label: lt.all, href: sectionHref(lang, 'lists', cat.slug) }]} />
         <nav className="mt-10" aria-label={lt.more}>
           <h2 className="mb-3 font-semibold">{lt.more}</h2>
@@ -635,7 +635,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
       cat && { name: `${g.all}: ${cat.name}`, href: `/${lang}/${cat.slug}` },
       tool && { name: toolsText(lang)[tool.key].short, href: sectionHref(lang, 'tools', tool.id) },
       isAppliance(gd.cat) && { name: t.ui.errTitle, href: sectionHref(lang, 'errors') },
-      ...(cat ? (await getUseCases(lang, cat)).filter((x) => x.items.length >= 5).slice(0, 4).map((x) => ({ name: ucItem(lang, x.uc.slug).title, href: sectionHref(lang, 'lists', cat.slug, x.uc.slug) })) : []),
+      ...(cat ? (await getUseCases(lang, cat)).filter((x) => x.total >= 5).slice(0, 4).map((x) => ({ name: ucItem(lang, x.uc.slug).title, href: sectionHref(lang, 'lists', cat.slug, x.uc.slug) })) : []),
     ].filter((x): x is { name: string; href: string } => !!x)
     const ld = [
       { '@context': 'https://schema.org', '@type': 'Article', headline: gd.title, description: gd.lead, inLanguage: lang, dateModified: '2026-11-11', publisher: { '@type': 'Organization', name: 'Specvane' } },
@@ -823,7 +823,7 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
     if (!r) notFound()
     if (r.item.slug !== slug[3]) permanentRedirect(`${base}/${r.item.slug}`)
     const cat = await getCategoryByKey(lang, ap.key)
-    const models = cat ? (await getCategoryProducts(lang, cat)).filter((p) => p.brand === brand && p.image).slice(0, 4) : []
+    const models = cat ? await getBrandModels(lang, cat, brand) : []
     const title = fill(t.ui.errCodeTitle, { brand, appliance: singular(t, ap.key, lang), code: r.item.code })
     return (
       <>
@@ -992,20 +992,16 @@ export default async function Dispatch({ params }: PageProps<'/[lang]/[...slug]'
       const home = { name: t.ui.home, href: `/${lang}` }
       const catCrumb = { name: cat.name, href: `/${lang}/${cat.slug}` }
       if (slug.length === 1) {
-        const items = await getCategoryProducts(lang, cat)
-        const count = new Map<string, number>()
-        items.forEach((i) => count.set(i.brand, (count.get(i.brand) ?? 0) + 1))
-        const brands = [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)!)
-        const filters = await getFilterDefs(lang, cat)
+        const { items, brands, filters, options, total } = await getCategoryPage(lang, cat)
         const tops = (await getBestSpecs(lang, cat)).map((x) => ({ label: x.label, href: sectionHref(lang, 'best', cat.slug, x.slug) }))
         if ((await getOverall(lang, cat)).length >= 5) tops.unshift({ label: overallText(lang).short, href: sectionHref(lang, 'best', cat.slug) })
-        return <CategoryView lang={lang} t={t} title={cat.name} items={items.slice(0, 48).map(lightCard)} brands={brands} crumbs={[home, catCrumb]} tops={tops} trends={await getTrends(lang, cat)}
-          browser={{ filters, compare: { cat: cat.key, base: sectionHref(lang, 'compare') }, total: items.length, options: facetOptions(items, filters),
+        return <CategoryView lang={lang} t={t} title={cat.name} items={items} brands={brands} crumbs={[home, catCrumb]} tops={tops} trends={await getTrends(lang, cat)}
+          browser={{ filters, compare: { cat: cat.key, base: sectionHref(lang, 'compare') }, total, options,
             src: `/api/catalog?lang=${lang}&cat=${encodeURIComponent(cat.key)}` }}
           extra={[
             guideFor(lang, cat.key) && { label: GUIDE_UI[lang].one + ': ' + cat.name, href: sectionHref(lang, 'guides', cat.slug) },
             (await getCategoryBrands(cat)).length >= 2 && { label: brandsText(lang).section, href: sectionHref(lang, 'brands', cat.slug) },
-            ((await getLists(lang, cat)).length > 0 || (await getUseCases(lang, cat)).some((x) => x.items.length >= 5)) && { label: listsText(lang).section, href: sectionHref(lang, 'lists', cat.slug) },
+            ((await getLists(lang, cat)).length > 0 || (await getUseCases(lang, cat)).some((x) => x.total >= 5)) && { label: listsText(lang).section, href: sectionHref(lang, 'lists', cat.slug) },
             hasErrors(lang) && applianceFor(cat.key) && { label: t.ui.errTitle, href: sectionHref(lang, 'errors', await guideSeg(lang, applianceFor(cat.key)!)) },
             TOOLS.find((x) => x.cat === cat.key) && { label: toolsText(lang)[TOOLS.find((x) => x.cat === cat.key)!.key].short, href: sectionHref(lang, 'tools', TOOLS.find((x) => x.cat === cat.key)!.id) },
           ].filter((x): x is { label: string; href: string } => !!x)} />
