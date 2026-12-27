@@ -9,6 +9,10 @@ import { SITE_URL } from '@/lib/site'
 // (Claude-SearchBot/Claude-User и Perplexity-User и так не в списке), а также Applebot и DuckDuckBot.
 // Боты ОБУЧЕНИЯ моделей (GPTBot, ClaudeBot, CCBot, Google-Extended, Applebot-Extended…) остаются закрыты.
 // Следить за нагрузкой сервера; если кто-то из открытых перегружает — вернуть сюда.
+// 27.12.2026: Claude-SearchBot давал ~59 тыс. запросов в сутки (Google — меньше 1 тыс.), Exa — тысячи
+// картинок /og/. Не закрываем (это поиск ИИ), а просим ходить реже: Crawl-delay 5 с ≈ до 17 тыс. в сутки.
+// Своя группа для бота заменяет группу '*', поэтому запреты '*' повторяем.
+const SLOW = ['Claude-SearchBot', 'ExaSearchBot']
 const BLOCKED = [
   'AhrefsBot', 'SemrushBot', 'SERanking', 'MJ12bot', 'DotBot', 'DataForSeoBot',
   'BLEXBot', 'Barkrowler', 'serpstat', 'PetalBot', 'Bytespider', 'Amazonbot',
@@ -22,6 +26,12 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       { userAgent: '*', allow: '/', disallow: ['/api/', '/*/design-preview'] },
+      ...SLOW.map((userAgent) => ({
+        userAgent,
+        allow: '/',
+        disallow: ['/api/', '/*/design-preview', '/og/'],
+        crawlDelay: 5,
+      })),
       ...BLOCKED.map((userAgent) => ({ userAgent, disallow: '/' })),
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,
