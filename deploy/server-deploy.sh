@@ -51,10 +51,29 @@ install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile
 install -m 644 /tmp/specvane.caddy /etc/caddy/sites/specvane.caddy
 
 # старый кеш страниц (> 3 дней) чистим каждую ночь, чтобы не забить диск
-# + кеш страниц Next на диске (.next/server/route-cache) — растёт на ГБ в сутки (до 11 ГБ за 3 дня к 12.12); чистим каждый час, храним 12 ч
+# + кеш страниц Next на диске (.next/server/route-cache): 27.12 рос на 1,35 ГБ и 50 тыс. файлов в час (13 ГБ, диск 88 %).
+#   Хранить 3 ч (было 12) и ограничить ПО РАЗМЕРУ: сторож каждые 10 минут (specvane-cache-guard.sh).
+cat > /usr/local/bin/specvane-cache-guard.sh <<'GUARD'
+#!/usr/bin/env bash
+# Сторож кеша страниц Specvane: сначала по возрасту (3 ч), потом по размеру кеша и по свободному месту на диске.
+set -u
+exec 9>/run/specvane-cache-guard.lock; flock -n 9 || exit 0
+R=/srv/specvane/releases
+clean() { find "$R" -path "*/.next/server/route-cache/*" -type f -mmin +"$1" -delete 2>/dev/null; }
+size_mb() { du -sm "$R"/*/.next/server/route-cache 2>/dev/null | awk '{s+=$1} END {print s+0}'; }
+free_mb() { df -Pm / | awk 'NR==2 {print $4}'; }
+clean 180
+for age in 120 60 30 15; do
+  [ "$(size_mb)" -le 4096 ] && [ "$(free_mb)" -ge 6144 ] && break
+  clean "$age"; logger -t specvane-cache-guard "route-cache: оставлено $age мин (кеш $(size_mb) МБ, свободно $(free_mb) МБ)"
+done
+find "$R" -path "*/.next/server/route-cache/*" -type d -empty -delete 2>/dev/null
+exit 0
+GUARD
+chmod 755 /usr/local/bin/specvane-cache-guard.sh
 printf '%s\n' \
   '17 4 * * * root find /srv/specvane/releases -path "*/.next/cache/*" -type f -mmin +4320 -delete' \
-  '7 * * * * root find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type f -mmin +720 -delete; find /srv/specvane/releases -path "*/.next/server/route-cache/*" -type d -empty -delete' \
+  '*/10 * * * * root nice -n 10 ionice -c3 /usr/local/bin/specvane-cache-guard.sh' \
   > /etc/cron.d/specvane-cache
 
 systemctl stop specvane-sitemaps.service 2>/dev/null || true
