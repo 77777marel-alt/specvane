@@ -12,7 +12,8 @@ import { SITE_URL } from '@/lib/site'
 // 27.12.2026: Claude-SearchBot давал ~59 тыс. запросов в сутки (Google — меньше 1 тыс.), Exa — тысячи
 // картинок /og/. Не закрываем (это поиск ИИ), а просим ходить реже: Crawl-delay 5 с ≈ до 17 тыс. в сутки.
 // Своя группа для бота заменяет группу '*', поэтому запреты '*' повторяем.
-const SLOW = ['Claude-SearchBot', 'ExaSearchBot']
+// 29.12.2026: Epochal-Search (IP Oracle Cloud) — не меньше 66 тыс. страниц в сутки, процессор до 94 %.
+const SLOW = ['Claude-SearchBot', 'ExaSearchBot', 'Epochal-Search']
 const BLOCKED = [
   'AhrefsBot', 'SemrushBot', 'SERanking', 'MJ12bot', 'DotBot', 'DataForSeoBot',
   'BLEXBot', 'Barkrowler', 'serpstat', 'PetalBot', 'Bytespider', 'Amazonbot',
